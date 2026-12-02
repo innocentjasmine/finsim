@@ -32,6 +32,7 @@ public final class DiscreteVirtualClock implements VirtualClock {
   private Instant baseline;
   private Instant currentNow;
   private long sequenceCounter;
+  private long resetGeneration;
 
   public DiscreteVirtualClock() {
     this(Instant.EPOCH);
@@ -185,6 +186,7 @@ public final class DiscreteVirtualClock implements VirtualClock {
     lock.lock();
     try {
       queue.clear();
+      this.resetGeneration++;
       this.currentNow = snapshot.now();
       this.baseline = snapshot.baseline();
       this.sequenceCounter = snapshot.nextSequence();
@@ -213,6 +215,7 @@ public final class DiscreteVirtualClock implements VirtualClock {
         entry.cancelled = true;
       }
       queue.clear();
+      this.resetGeneration++;
       this.baseline = newBaseline;
       this.currentNow = newBaseline;
       this.sequenceCounter = 0L;
@@ -222,16 +225,18 @@ public final class DiscreteVirtualClock implements VirtualClock {
   }
 
   private int advanceToInternal(Instant target) {
+    long startGeneration = this.resetGeneration;
     int fired = drainDueUpTo(target);
-    if (target.isAfter(currentNow)) {
+    if (this.resetGeneration == startGeneration && target.isAfter(currentNow)) {
       currentNow = target;
     }
     return fired;
   }
 
   private int drainDueUpTo(Instant target) {
+    long startGeneration = this.resetGeneration;
     int count = 0;
-    while (!queue.isEmpty()) {
+    while (!queue.isEmpty() && this.resetGeneration == startGeneration) {
       ScheduledEntry next = queue.peek();
       if (next.cancelled) {
         queue.poll();
@@ -247,6 +252,9 @@ public final class DiscreteVirtualClock implements VirtualClock {
       next.executed = true;
       count++;
       next.action.run();
+      if (this.resetGeneration != startGeneration) {
+        break;
+      }
     }
     return count;
   }

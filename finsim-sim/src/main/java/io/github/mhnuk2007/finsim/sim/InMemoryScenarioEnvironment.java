@@ -3,11 +3,13 @@ package io.github.mhnuk2007.finsim.sim;
 import io.github.mhnuk2007.finsim.sim.ScenarioDefinition.AccountSpec;
 import io.github.mhnuk2007.finsim.sim.ScenarioDefinition.ParticipantSpec;
 import java.math.BigDecimal;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
@@ -114,14 +116,87 @@ public final class InMemoryScenarioEnvironment extends BaseScenarioExecutor {
     LegDispatchResult applyLeg(String key, Map<String, Object> request) {
       StoredIdempotentResponse existing = idempotency.get(key);
       if (existing != null) {
-        if (!existing.request().equals(request)) {
+        if (!requestsMatch(existing.request(), request)) {
           return LegDispatchResult.rejected("IDEMPOTENCY_CONFLICT", "Different request body");
         }
         return existing.result();
       }
       LegDispatchResult result = processLeg(request);
-      idempotency.put(key, new StoredIdempotentResponse(Map.copyOf(request), result));
+      idempotency.put(key, new StoredIdempotentResponse(copyRequest(request), result));
       return result;
+    }
+
+    private static Map<String, Object> copyRequest(Map<String, Object> request) {
+      Map<String, Object> copy = new LinkedHashMap<>(request);
+      Object moneyObj = copy.get("money");
+      if (moneyObj instanceof Map<?, ?> moneyMap) {
+        copy.put("money", Collections.unmodifiableMap(new LinkedHashMap<>(moneyMap)));
+      }
+      return Collections.unmodifiableMap(copy);
+    }
+
+    private static boolean requestsMatch(Map<String, Object> left, Map<String, Object> right) {
+      if (left.size() != right.size()) {
+        return false;
+      }
+      for (Map.Entry<String, Object> entry : left.entrySet()) {
+        String key = entry.getKey();
+        if (!right.containsKey(key)) {
+          return false;
+        }
+        Object lv = entry.getValue();
+        Object rv = right.get(key);
+        if ("money".equals(key) && lv instanceof Map<?, ?> lm && rv instanceof Map<?, ?> rm) {
+          if (!moneyMatches(lm, rm)) {
+            return false;
+          }
+        } else if (!Objects.equals(lv, rv)) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    private static boolean moneyMatches(Map<?, ?> left, Map<?, ?> right) {
+      if (left.size() != right.size()) {
+        return false;
+      }
+      for (Map.Entry<?, ?> entry : left.entrySet()) {
+        Object key = entry.getKey();
+        if (!right.containsKey(key)) {
+          return false;
+        }
+        Object lv = entry.getValue();
+        Object rv = right.get(key);
+        if ("amount".equals(key)) {
+          BigDecimal leftAmount = tryParseAmount(lv);
+          BigDecimal rightAmount = tryParseAmount(rv);
+          if (leftAmount != null && rightAmount != null) {
+            if (leftAmount.compareTo(rightAmount) != 0) {
+              return false;
+            }
+          } else if (!Objects.equals(lv, rv)) {
+            return false;
+          }
+        } else if (!Objects.equals(lv, rv)) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    private static BigDecimal tryParseAmount(Object value) {
+      if (value instanceof BigDecimal bd) {
+        return bd;
+      }
+      if (value instanceof String str && !str.isBlank()) {
+        try {
+          return new BigDecimal(str);
+        } catch (NumberFormatException ignored) {
+          return null;
+        }
+      }
+      return null;
     }
 
     @SuppressWarnings("unchecked")

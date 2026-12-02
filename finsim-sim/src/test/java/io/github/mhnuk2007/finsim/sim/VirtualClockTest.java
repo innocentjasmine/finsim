@@ -408,4 +408,64 @@ class VirtualClockTest {
     assertThat(totalFired).isEqualTo(threads * perThread);
     assertThat(executed.get()).isEqualTo(threads * perThread);
   }
+
+  @Test
+  void callbackTriggeredResetIsNotOverwrittenByAdvanceToOrAdvanceBy() {
+    Instant t0 = Instant.parse("2026-06-01T12:00:00Z");
+    Instant earlierBaseline = Instant.parse("2026-05-01T00:00:00Z");
+    VirtualClock clock = VirtualClock.at(t0);
+
+    AtomicInteger preResetSecondEventCount = new AtomicInteger();
+    AtomicInteger postResetEventCount = new AtomicInteger();
+
+    clock.schedule(
+        t0.plusSeconds(5),
+        0,
+        "reset-in-callback",
+        () -> {
+          clock.reset(earlierBaseline);
+          clock.scheduleAfter(
+              Duration.ofSeconds(2), 0, "post-reset-evt", postResetEventCount::incrementAndGet);
+        });
+    ScheduledEventHandle secondPreReset =
+        clock.schedule(
+            t0.plusSeconds(10),
+            0,
+            "stale-pre-reset-evt",
+            preResetSecondEventCount::incrementAndGet);
+
+    int fired = clock.advanceTo(t0.plusSeconds(30));
+
+    assertThat(fired).isEqualTo(1);
+    assertThat(clock.now()).isEqualTo(earlierBaseline);
+    assertThat(clock.baseline()).isEqualTo(earlierBaseline);
+    assertThat(secondPreReset.isCancelled()).isTrue();
+    assertThat(preResetSecondEventCount.get()).isZero();
+    assertThat(postResetEventCount.get()).isZero();
+    assertThat(clock.pendingEventCount()).isEqualTo(1);
+
+    int postFired = clock.advanceBy(Duration.ofSeconds(2));
+    assertThat(postFired).isEqualTo(1);
+    assertThat(postResetEventCount.get()).isEqualTo(1);
+    assertThat(clock.now()).isEqualTo(earlierBaseline.plusSeconds(2));
+  }
+
+  @Test
+  void callbackTriggeredRestoreIsNotOverwrittenByAdvanceBy() {
+    Instant t0 = Instant.parse("2026-06-01T12:00:00Z");
+    VirtualClock clock = VirtualClock.at(t0);
+    AtomicInteger restoredEvtCount = new AtomicInteger();
+
+    clock.schedule(t0.plusSeconds(20), 0, "snap-evt", restoredEvtCount::incrementAndGet);
+    VirtualClockSnapshot snap = clock.snapshot();
+
+    clock.schedule(t0.plusSeconds(5), 0, "restore-in-callback", () -> clock.restore(snap));
+
+    int fired = clock.advanceBy(Duration.ofSeconds(30));
+
+    assertThat(fired).isEqualTo(1);
+    assertThat(clock.now()).isEqualTo(t0);
+    assertThat(restoredEvtCount.get()).isZero();
+    assertThat(clock.pendingEventCount()).isEqualTo(1);
+  }
 }

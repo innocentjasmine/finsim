@@ -325,4 +325,77 @@ class ScenarioParserAndReplayTest {
     ReplayReport report = runner.runWithReplayVerification(scenario);
     assertThat(report.passed()).isTrue();
   }
+
+  @Test
+  void inMemoryParticipantLedgerAcceptsScaleEquivalentAmountOnIdempotentReplay() {
+    String yaml =
+        """
+        version: "finsim/scenario/v1"
+        name: "scale-idempotency-check"
+        network: "sandbox"
+        seed: 42
+        participants:
+          - id: "bank-a"
+            accounts:
+              - reference: "ACC-1"
+                initialBalance: "500.00"
+                currency: "USD"
+          - id: "bank-b"
+            accounts:
+              - reference: "ACC-2"
+                initialBalance: "0.00"
+                currency: "USD"
+        steps:
+          - step: 1
+            action: "TRANSFER"
+            from: "bank-a:ACC-1"
+            to: "bank-b:ACC-2"
+            amount: "100.00"
+            currency: "USD"
+        """;
+
+    ScenarioDefinition scenario = parser.parseYaml(yaml);
+    InMemoryScenarioEnvironment env = new InMemoryScenarioEnvironment();
+    env.initialize(scenario);
+
+    Map<String, Object> initialReq =
+        Map.of(
+            "transactionId", "tx-scale-1",
+            "direction", "DEBIT",
+            "accountReference", "ACC-1",
+            "money", Map.of("amount", "100.00", "currency", "USD"),
+            "reference", "SCALE-TEST",
+            "provenance", "SYNTHETIC");
+    BaseScenarioExecutor.LegDispatchResult first =
+        env.dispatchPaymentLeg("bank-a", "idem-scale-1", initialReq, false, 0);
+    assertThat(first.status()).isEqualTo("COMPLETED");
+    assertThat(env.balances().get("bank-a:ACC-1")).isEqualByComparingTo("400.00");
+
+    Map<String, Object> scaleEquivalentReq =
+        Map.of(
+            "transactionId", "tx-scale-1",
+            "direction", "DEBIT",
+            "accountReference", "ACC-1",
+            "money", Map.of("amount", "100.0", "currency", "USD"),
+            "reference", "SCALE-TEST",
+            "provenance", "SYNTHETIC");
+    BaseScenarioExecutor.LegDispatchResult replayed =
+        env.dispatchPaymentLeg("bank-a", "idem-scale-1", scaleEquivalentReq, false, 0);
+    assertThat(replayed.status()).isEqualTo("COMPLETED");
+    assertThat(replayed.participantReference()).isEqualTo(first.participantReference());
+    assertThat(env.balances().get("bank-a:ACC-1")).isEqualByComparingTo("400.00");
+
+    Map<String, Object> conflictReq =
+        Map.of(
+            "transactionId", "tx-scale-1",
+            "direction", "DEBIT",
+            "accountReference", "ACC-1",
+            "money", Map.of("amount", "100.01", "currency", "USD"),
+            "reference", "SCALE-TEST",
+            "provenance", "SYNTHETIC");
+    BaseScenarioExecutor.LegDispatchResult conflict =
+        env.dispatchPaymentLeg("bank-a", "idem-scale-1", conflictReq, false, 0);
+    assertThat(conflict.status()).isEqualTo("REJECTED");
+    assertThat(conflict.reasonCode()).isEqualTo("IDEMPOTENCY_CONFLICT");
+  }
 }
