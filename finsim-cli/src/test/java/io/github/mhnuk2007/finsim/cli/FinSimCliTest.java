@@ -1052,4 +1052,140 @@ class FinSimCliTest {
     assertThat(liveRejected.exit()).isEqualTo(CommandLine.ExitCode.USAGE);
     assertThat(liveRejected.err()).contains("ADVANCE_TIME").contains("not --live");
   }
+
+  @Test
+  void liveScenarioPreservesMultiTransferTracesHonorsTargetStepParsesMetadataAndWarnsBalances(
+      @org.junit.jupiter.api.io.TempDir Path tmpDir) throws Exception {
+    Path scenario = tmpDir.resolve("multi-transfer-live.yaml");
+    Files.writeString(
+        scenario,
+        """
+        version: "finsim/scenario/v1"
+        name: "multi-transfer-target-step"
+        network: "sandbox"
+        seed: 99
+        participants:
+          - id: "bank-a"
+            accounts: [{ reference: "ACC-1", initialBalance: "500.00", currency: "USD" }]
+          - id: "bank-b"
+            accounts: [{ reference: "ACC-2", initialBalance: "100.00", currency: "USD" }]
+        faultRules:
+          - id: "f-step1"
+            target: "bank-b"
+            type: "TIMEOUT"
+            times: 1
+        steps:
+          - step: 1
+            action: "TRANSFER"
+            from: "bank-a:ACC-1"
+            to: "bank-b:ACC-2"
+            amount: "20.00"
+            currency: "USD"
+            expectedState: "UNKNOWN"
+            expectedPendingAction: "RETRY_CREDIT"
+          - step: 2
+            action: "TRANSFER"
+            from: "bank-a:ACC-1"
+            to: "bank-b:ACC-2"
+            amount: "15.00"
+            currency: "USD"
+            expectedState: "COMPLETED"
+          - step: 3
+            action: "RESOLVE"
+            targetStep: 1
+            expectedState: "COMPLETED"
+        assertions:
+          balances:
+            - account: "bank-a:ACC-1"
+              expectedBalance: "465.00"
+          trace:
+            mustIncludeEvents:
+              - kind: "FAULT_INJECTED"
+                faultId: "f-step1"
+              - kind: "OUTBOUND_CALL"
+                stage: "second_transfer_leg"
+                target: "bank-b"
+              - kind: "STATE_CHANGE"
+                stage: "resolve_credit"
+                toState: "COMPLETED"
+        """);
+
+    List<String> calls = new java.util.concurrent.CopyOnWriteArrayList<>();
+    java.util.concurrent.atomic.AtomicBoolean resolvedFirst =
+        new java.util.concurrent.atomic.AtomicBoolean(false);
+    java.util.concurrent.atomic.AtomicInteger transferSeq =
+        new java.util.concurrent.atomic.AtomicInteger(0);
+
+    server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
+    server.createContext(
+        "/",
+        exchange -> {
+          String route = exchange.getRequestMethod() + " " + exchange.getRequestURI().getPath();
+          calls.add(route);
+          String resp;
+          int code;
+          if ("POST /api/v1/faults".equals(route)) {
+            code = 201;
+            resp = "{\"faultId\":\"srv-fault-1\",\"target\":\"bank-b\",\"type\":\"TIMEOUT\"}";
+          } else if ("POST /api/v1/networks/sandbox/transfers".equals(route)) {
+            int n = transferSeq.incrementAndGet();
+            code = 201;
+            resp =
+                n == 1
+                    ? "{\"transactionId\":\"tx-first\",\"state\":\"UNKNOWN\",\"pendingAction\":\"RETRY_CREDIT\"}"
+                    : "{\"transactionId\":\"tx-second\",\"state\":\"COMPLETED\",\"pendingAction\":\"NONE\"}";
+          } else if ("POST /api/v1/transfers/tx-first/resolve".equals(route)) {
+            resolvedFirst.set(true);
+            code = 200;
+            resp =
+                "{\"transactionId\":\"tx-first\",\"state\":\"COMPLETED\",\"pendingAction\":\"NONE\"}";
+          } else if ("GET /api/v1/transfers/tx-first/trace".equals(route)) {
+            code = 200;
+            resp =
+                resolvedFirst.get()
+                    ? "{\"transactionId\":\"tx-first\",\"events\":[{\"at\":\"2026-12-02T10:00:00Z\",\"virtualAt\":\"2026-12-03T00:00:00Z\",\"kind\":\"FAULT_INJECTED\",\"stage\":\"credit_destination\",\"target\":\"bank-b\",\"faultId\":\"srv-fault-1\",\"httpMethod\":\"POST\",\"requestPath\":\"/finsim/v1/payments\",\"durationMs\":12},{\"at\":\"2026-12-02T10:00:05Z\",\"kind\":\"STATE_CHANGE\",\"stage\":\"resolve_credit\",\"fromState\":\"UNKNOWN\",\"toState\":\"COMPLETED\"}]}"
+                    : "{\"transactionId\":\"tx-first\",\"events\":[{\"at\":\"2026-12-02T10:00:00Z\",\"kind\":\"FAULT_INJECTED\",\"stage\":\"credit_destination\",\"target\":\"bank-b\",\"faultId\":\"srv-fault-1\"}]}";
+          } else if ("GET /api/v1/transfers/tx-second/trace".equals(route)) {
+            code = 200;
+            resp =
+                "{\"transactionId\":\"tx-second\",\"events\":[{\"at\":\"2026-12-02T10:00:02Z\",\"kind\":\"OUTBOUND_CALL\",\"stage\":\"second_transfer_leg\",\"target\":\"bank-b\",\"httpMethod\":\"POST\",\"requestPath\":\"/finsim/v1/payments\",\"durationMs\":8}]}";
+          } else if ("DELETE /api/v1/faults/srv-fault-1".equals(route)) {
+            code = 204;
+            resp = "";
+          } else {
+            code = 404;
+            resp = "{}";
+          }
+          byte[] bytes = resp.getBytes(StandardCharsets.UTF_8);
+          exchange.getResponseHeaders().add("Content-Type", "application/json");
+          exchange.sendResponseHeaders(code, code == 204 ? -1 : bytes.length);
+          if (code != 204) {
+            exchange.getResponseBody().write(bytes);
+          }
+          exchange.close();
+        });
+    server.start();
+    String baseUrl = "http://localhost:" + server.getAddress().getPort();
+
+    Result result = run("scenario", "run", scenario.toString(), "--live", "--finsim", baseUrl);
+
+    assertThat(result.exit()).isZero();
+    assertThat(result.out()).contains("Scenario PASSED.");
+    assertThat(result.err()).contains("skipping 1 balance assertion(s) in --live mode");
+    assertThat(calls)
+        .contains("POST /api/v1/transfers/tx-first/resolve")
+        .doesNotContain("POST /api/v1/transfers/tx-second/resolve");
+
+    // Verify fetchTraceEvents populates at, virtualAt, httpMethod, requestPath, and durationMs.
+    java.util.Map<String, List<io.github.mhnuk2007.finsim.sim.TraceEvent>> parsed =
+        new java.util.LinkedHashMap<>();
+    ScenarioCommand.Run.fetchTraceEvents(new FinSimClient(baseUrl), "tx-first", parsed);
+    assertThat(parsed.get("tx-first")).hasSize(2);
+    io.github.mhnuk2007.finsim.sim.TraceEvent evt = parsed.get("tx-first").get(0);
+    assertThat(evt.at()).isEqualTo(java.time.Instant.parse("2026-12-02T10:00:00Z"));
+    assertThat(evt.virtualAt()).isEqualTo(java.time.Instant.parse("2026-12-03T00:00:00Z"));
+    assertThat(evt.httpMethod()).isEqualTo("POST");
+    assertThat(evt.requestPath()).isEqualTo("/finsim/v1/payments");
+    assertThat(evt.durationMs()).isEqualTo(12L);
+  }
 }

@@ -15,8 +15,9 @@ import io.github.mhnuk2007.finsim.sim.ScenarioValidationException;
 import io.github.mhnuk2007.finsim.sim.TraceEvent;
 import java.io.IOException;
 import java.io.PrintWriter;
-import java.math.BigDecimal;
 import java.nio.file.Path;
+import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -137,7 +138,7 @@ final class ScenarioCommand implements Runnable {
       Map<String, String> faultIdAliases = new LinkedHashMap<>();
       List<StepOutcome> outcomes = new ArrayList<>();
       List<String> failures = new ArrayList<>();
-      List<TraceEvent> collectedTrace = new ArrayList<>();
+      Map<String, List<TraceEvent>> tracesByTxId = new LinkedHashMap<>();
 
       try {
         for (FaultRuleSpec rule : scenario.faultRules()) {
@@ -176,6 +177,7 @@ final class ScenarioCommand implements Runnable {
 
         List<StepSpec> orderedSteps =
             scenario.steps().stream().sorted(Comparator.comparingInt(StepSpec::step)).toList();
+        Map<Integer, String> stepTxIds = new LinkedHashMap<>();
         String lastTxId = null;
 
         for (StepSpec step : orderedSteps) {
@@ -213,11 +215,27 @@ final class ScenarioCommand implements Runnable {
             Map<String, Object> parsed = (Map<String, Object>) ContractJson.parse(res.body());
             StepOutcome outcome = toStepOutcome(step, step.idempotencyKey(), parsed);
             outcomes.add(outcome);
+            stepTxIds.put(step.step(), outcome.transactionId());
             lastTxId = outcome.transactionId();
             ScenarioRunner.verifyStepExpectations(step, outcome, failures);
-            fetchTraceEvents(client, lastTxId, collectedTrace);
+            fetchTraceEvents(client, lastTxId, tracesByTxId);
           } else if (step.action() == StepAction.RESOLVE) {
-            String txId = step.transactionId() != null ? step.transactionId() : lastTxId;
+            String txId = step.transactionId();
+            if (txId == null && step.targetStep() != null) {
+              txId = stepTxIds.get(step.targetStep());
+              if (txId == null) {
+                err.println(
+                    "Step "
+                        + step.step()
+                        + " RESOLVE references unknown or non-TRANSFER targetStep "
+                        + step.targetStep()
+                        + ".");
+                return CommandLine.ExitCode.USAGE;
+              }
+            }
+            if (txId == null) {
+              txId = lastTxId;
+            }
             if (txId == null) {
               err.println("Step " + step.step() + " RESOLVE could not determine transactionId.");
               return CommandLine.ExitCode.USAGE;
@@ -235,10 +253,19 @@ final class ScenarioCommand implements Runnable {
             StepOutcome outcome = toStepOutcome(step, null, parsed);
             outcomes.add(outcome);
             ScenarioRunner.verifyStepExpectations(step, outcome, failures);
-            collectedTrace.clear();
-            fetchTraceEvents(client, txId, collectedTrace);
+            fetchTraceEvents(client, txId, tracesByTxId);
           }
         }
+
+        if (!scenario.assertions().balances().isEmpty()) {
+          err.println(
+              "Warning: skipping "
+                  + scenario.assertions().balances().size()
+                  + " balance assertion(s) in --live mode (live balance verification is not supported).");
+        }
+
+        List<TraceEvent> collectedTrace =
+            tracesByTxId.values().stream().flatMap(List::stream).toList();
 
         for (TraceExpectation exp : scenario.assertions().trace().mustIncludeEvents()) {
           TraceExpectation resolvedExp =
@@ -451,7 +478,8 @@ final class ScenarioCommand implements Runnable {
     }
 
     @SuppressWarnings("unchecked")
-    private static void fetchTraceEvents(FinSimClient client, String txId, List<TraceEvent> out)
+    static void fetchTraceEvents(
+        FinSimClient client, String txId, Map<String, List<TraceEvent>> tracesByTxId)
         throws IOException, InterruptedException {
       FinSimClient.Response traceRes =
           client.get("/api/v1/transfers/" + FinSimClient.encodePathSegment(txId) + "/trace");
@@ -463,23 +491,41 @@ final class ScenarioCommand implements Runnable {
       if (events == null) {
         return;
       }
+      List<TraceEvent> txEvents = new ArrayList<>(events.size());
       for (Map<String, Object> e : events) {
-        out.add(
+        txEvents.add(
             new TraceEvent(
                 txId,
-                null,
-                (String) e.get("kind"),
-                (String) e.get("stage"),
-                (String) e.get("target"),
-                null,
-                null,
+                parseInstant(e.get("at")),
+                asString(e.get("kind")),
+                asString(e.get("stage")),
+                asString(e.get("target")),
+                asString(e.get("httpMethod")),
+                asString(e.get("requestPath")),
                 e.get("request"),
                 e.get("response"),
-                e.get("durationMs") instanceof BigDecimal bd ? bd.longValue() : null,
-                (String) e.get("faultId"),
-                (String) e.get("fromState"),
-                (String) e.get("toState"),
-                null));
+                e.get("durationMs") instanceof Number n ? n.longValue() : null,
+                asString(e.get("faultId")),
+                asString(e.get("fromState")),
+                asString(e.get("toState")),
+                null,
+                parseInstant(e.get("virtualAt"))));
+      }
+      tracesByTxId.put(txId, txEvents);
+    }
+
+    private static String asString(Object value) {
+      return value instanceof String s ? s : null;
+    }
+
+    private static Instant parseInstant(Object value) {
+      if (!(value instanceof String s) || s.isBlank()) {
+        return null;
+      }
+      try {
+        return Instant.parse(s);
+      } catch (DateTimeParseException ignored) {
+        return null;
       }
     }
   }

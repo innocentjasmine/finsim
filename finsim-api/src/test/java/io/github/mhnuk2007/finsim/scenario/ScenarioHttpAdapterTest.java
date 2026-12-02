@@ -107,6 +107,161 @@ class ScenarioHttpAdapterTest {
         .isEqualByComparingTo("150.00");
   }
 
+  @Test
+  void handlesNonJson4xxErrorResponseCleanlyWithoutCrashing() throws Exception {
+    StubBank bankA = new StubBank("bank-a", "ACC-1", new BigDecimal("500.00"));
+    HttpServer badBankB = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
+    badBankB.createContext(
+        "/finsim/v1/payments",
+        exchange -> {
+          byte[] html =
+              "<html><body>422 Unprocessable</body></html>".getBytes(StandardCharsets.UTF_8);
+          exchange.getResponseHeaders().set("Content-Type", "text/html");
+          exchange.sendResponseHeaders(422, html.length);
+          exchange.getResponseBody().write(html);
+          exchange.close();
+        });
+    badBankB.start();
+
+    try {
+      String yaml =
+          """
+          version: "finsim/scenario/v1"
+          name: "non-json-422"
+          network: "sandbox"
+          seed: 77
+          participants:
+            - id: "bank-a"
+              accounts: [{ reference: "ACC-1", initialBalance: "500.00", currency: "USD" }]
+            - id: "bank-b"
+              accounts: [{ reference: "ACC-2", initialBalance: "100.00", currency: "USD" }]
+          steps:
+            - step: 1
+              action: "TRANSFER"
+              from: "bank-a:ACC-1"
+              to: "bank-b:ACC-2"
+              amount: "50.00"
+              currency: "USD"
+          """;
+      ScenarioDefinition scenario = new ScenarioParser().parseYaml(yaml);
+      ScenarioHttpAdapter adapter =
+          ScenarioHttpAdapter.forParticipants(
+              Map.of(
+                  "bank-a",
+                  bankA.baseUrl(),
+                  "bank-b",
+                  "http://localhost:" + badBankB.getAddress().getPort()),
+              RestClient.builder());
+      adapter.initialize(scenario);
+
+      StepOutcome outcome =
+          adapter.executeTransfer(scenario.steps().get(0), "tx-nonjson-1", "idem-nonjson-1");
+
+      assertThat(outcome.state()).isEqualTo("REJECTED");
+      assertThat(outcome.reasonCode()).isEqualTo("REJECTED");
+      assertThat(adapter.balances().get("bank-a:ACC-1")).isEqualByComparingTo("500.00");
+    } finally {
+      bankA.close();
+      badBankB.stop(0);
+    }
+  }
+
+  @Test
+  void handles5xxStatusQueryDuringResolveAndTracksUnlistedAccountBalances() throws Exception {
+    StubBank bankA = new StubBank("bank-a", "ACC-1", new BigDecimal("500.00"));
+    StubBank bankB = new StubBank("bank-b", "ACC-UNLISTED", new BigDecimal("0.00"));
+    HttpServer flakyWrapper = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
+    flakyWrapper.createContext(
+        "/finsim/v1/payments",
+        exchange -> {
+          if ("GET".equals(exchange.getRequestMethod())) {
+            byte[] err = "Service Unavailable".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "text/plain");
+            exchange.sendResponseHeaders(503, err.length);
+            exchange.getResponseBody().write(err);
+            exchange.close();
+            return;
+          }
+          byte[] reqBytes = exchange.getRequestBody().readAllBytes();
+          var client = java.net.http.HttpClient.newHttpClient();
+          try {
+            var res =
+                client.send(
+                    java.net.http.HttpRequest.newBuilder()
+                        .uri(java.net.URI.create(bankB.baseUrl() + "/finsim/v1/payments"))
+                        .header("Content-Type", "application/json")
+                        .POST(java.net.http.HttpRequest.BodyPublishers.ofByteArray(reqBytes))
+                        .build(),
+                    java.net.http.HttpResponse.BodyHandlers.ofByteArray());
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(res.statusCode(), res.body().length);
+            exchange.getResponseBody().write(res.body());
+            exchange.close();
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            exchange.sendResponseHeaders(500, -1);
+            exchange.close();
+          }
+        });
+    flakyWrapper.start();
+
+    try {
+      String yaml =
+          """
+          version: "finsim/scenario/v1"
+          name: "5xx-status-query-and-unlisted-account"
+          network: "sandbox"
+          seed: 88
+          participants:
+            - id: "bank-a"
+              accounts: [{ reference: "ACC-1", initialBalance: "500.00", currency: "USD" }]
+            - id: "bank-b"
+              accounts: [{ reference: "ACC-2", initialBalance: "100.00", currency: "USD" }]
+          faultRules:
+            - id: "timeout-first-credit"
+              target: "bank-b"
+              stage: "CREDIT"
+              type: "TIMEOUT"
+              behavior: "BEFORE_PROCESSING"
+              times: 1
+          steps:
+            - step: 1
+              action: "TRANSFER"
+              from: "bank-a:ACC-1"
+              to: "bank-b:ACC-UNLISTED"
+              amount: "50.00"
+              currency: "USD"
+            - step: 2
+              action: "RESOLVE"
+              targetStep: 1
+          """;
+      ScenarioDefinition scenario = new ScenarioParser().parseYaml(yaml);
+      ScenarioHttpAdapter adapter =
+          ScenarioHttpAdapter.forParticipants(
+              Map.of(
+                  "bank-a",
+                  bankA.baseUrl(),
+                  "bank-b",
+                  "http://localhost:" + flakyWrapper.getAddress().getPort()),
+              RestClient.builder());
+      adapter.initialize(scenario);
+
+      StepOutcome transferOutcome =
+          adapter.executeTransfer(scenario.steps().get(0), "tx-5xx-1", "idem-5xx-1");
+      assertThat(transferOutcome.state()).isEqualTo("UNKNOWN");
+      assertThat(transferOutcome.pendingAction()).isEqualTo("RETRY_CREDIT");
+
+      StepOutcome resolveOutcome = adapter.executeResolve(scenario.steps().get(1), "tx-5xx-1");
+      assertThat(resolveOutcome.state()).isEqualTo("COMPLETED");
+      assertThat(adapter.balances().get("bank-a:ACC-1")).isEqualByComparingTo("450.00");
+      assertThat(adapter.balances().get("bank-b:ACC-UNLISTED")).isEqualByComparingTo("50.00");
+    } finally {
+      bankA.close();
+      bankB.close();
+      flakyWrapper.stop(0);
+    }
+  }
+
   private static final class AutoClosingExecutor
       implements io.github.mhnuk2007.finsim.sim.ScenarioExecutor {
     private final ScenarioHttpAdapter delegate;
