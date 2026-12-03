@@ -125,6 +125,13 @@ public class FaultEvaluator {
     };
   }
 
+  public static boolean isSupportedStage(String stage) {
+    if (stage == null || stage.isBlank()) {
+      return false;
+    }
+    return STAGE_ALIASES.containsKey(stage.trim().toUpperCase(Locale.ROOT));
+  }
+
   public void resetPrng(String faultId) {
     prngs.remove(faultId);
   }

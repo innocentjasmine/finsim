@@ -640,6 +640,23 @@ components:
         probability: { type: number, minimum: 0, maximum: 1, default: 1 }
         times: { type: integer, minimum: 1, description: Optional cap on how many calls the rule affects. }
         seed: { type: integer, description: Makes probabilistic faults reproducible. }
+        stage:
+          type: string
+          maxLength: 64
+          enum:
+            - DEBIT
+            - DEBIT_SOURCE
+            - CREDIT
+            - CREDIT_DESTINATION
+            - RESOLVE_CREDIT
+            - REVERSAL
+            - RESOLVE_REVERSAL
+          description: Optional workflow stage filter (matches all stages when omitted).
+        behavior:
+          type: string
+          enum: [BEFORE_PROCESSING, RESPONSE_LOST_AFTER_PROCESSING]
+          default: BEFORE_PROCESSING
+          description: Fault delivery behavior (RESPONSE_LOST_AFTER_PROCESSING is valid only for TIMEOUT).
 
 
     InstitutionType:

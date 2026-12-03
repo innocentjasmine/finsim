@@ -1,5 +1,6 @@
 package io.github.mhnuk2007.finsim.faults.internal;
 
+import io.github.mhnuk2007.finsim.sim.FaultBehavior;
 import io.github.mhnuk2007.finsim.sim.FaultRule;
 import io.github.mhnuk2007.finsim.sim.FaultType;
 import jakarta.persistence.Column;
@@ -38,6 +39,13 @@ public class FaultRuleEntity {
   @Column(name = "seed")
   private Long seed;
 
+  @Column(name = "stage", length = 64)
+  private String stage;
+
+  @Enumerated(EnumType.STRING)
+  @Column(name = "behavior", nullable = false, length = 48)
+  private FaultBehavior behavior = FaultBehavior.BEFORE_PROCESSING;
+
   @Version
   @Column(name = "version", nullable = false)
   private long version;
@@ -59,6 +67,30 @@ public class FaultRuleEntity {
       Integer remainingCount,
       Long seed,
       Instant now) {
+    this(
+        id,
+        targetInstitution,
+        faultType,
+        delayMs,
+        probability,
+        remainingCount,
+        seed,
+        null,
+        FaultBehavior.BEFORE_PROCESSING,
+        now);
+  }
+
+  public FaultRuleEntity(
+      String id,
+      String targetInstitution,
+      FaultType faultType,
+      Integer delayMs,
+      double probability,
+      Integer remainingCount,
+      Long seed,
+      String stage,
+      FaultBehavior behavior,
+      Instant now) {
     this.id = id;
     this.targetInstitution = targetInstitution;
     this.faultType = faultType;
@@ -66,6 +98,8 @@ public class FaultRuleEntity {
     this.probability = probability;
     this.remainingCount = remainingCount;
     this.seed = seed;
+    this.stage = stage;
+    this.behavior = behavior != null ? behavior : FaultBehavior.BEFORE_PROCESSING;
     this.createdAt = now;
     this.updatedAt = now;
   }
@@ -107,6 +141,14 @@ public class FaultRuleEntity {
     return seed;
   }
 
+  public String getStage() {
+    return stage;
+  }
+
+  public FaultBehavior getBehavior() {
+    return behavior;
+  }
+
   public long getVersion() {
     return version;
   }
@@ -125,6 +167,14 @@ public class FaultRuleEntity {
 
   public FaultRule toDomain() {
     return new FaultRule(
-        id, targetInstitution, faultType, delayMs, probability, remainingCount, seed);
+        id,
+        targetInstitution,
+        faultType,
+        delayMs,
+        probability,
+        remainingCount,
+        seed,
+        stage,
+        behavior != null ? behavior : FaultBehavior.BEFORE_PROCESSING);
   }
 }

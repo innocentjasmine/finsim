@@ -212,5 +212,11 @@ class FaultEvaluatorTest {
                     "CREDIT",
                     FaultBehavior.RESPONSE_LOST_AFTER_PROCESSING))
         .isInstanceOf(IllegalArgumentException.class);
+
+    assertThat(FaultEvaluator.isSupportedStage("credit")).isTrue();
+    assertThat(FaultEvaluator.isSupportedStage("CREDIT_DESTINATION")).isTrue();
+    assertThat(FaultEvaluator.isSupportedStage("resolve_reversal")).isTrue();
+    assertThat(FaultEvaluator.isSupportedStage("UNKNOWN_STAGE")).isFalse();
+    assertThat(FaultEvaluator.isSupportedStage(" ")).isFalse();
   }
 }

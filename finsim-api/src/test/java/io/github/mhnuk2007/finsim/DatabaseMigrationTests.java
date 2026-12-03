@@ -53,6 +53,9 @@ class DatabaseMigrationTests {
         assertThat(columns)
             .as("Table %s must contain common baseline columns", table)
             .contains("id", "created_at", "updated_at", "version");
+        if ("fault_rules".equals(table)) {
+          assertThat(columns).contains("stage", "behavior");
+        }
       }
     }
   }

@@ -2,6 +2,7 @@ package io.github.mhnuk2007.finsim.faults;
 
 import io.github.mhnuk2007.finsim.faults.internal.FaultRuleEntity;
 import io.github.mhnuk2007.finsim.faults.internal.FaultRuleRepository;
+import io.github.mhnuk2007.finsim.sim.FaultBehavior;
 import io.github.mhnuk2007.finsim.sim.FaultDecision;
 import io.github.mhnuk2007.finsim.sim.FaultEvaluator;
 import io.github.mhnuk2007.finsim.sim.FaultRule;
@@ -9,6 +10,7 @@ import io.github.mhnuk2007.finsim.sim.FaultType;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -75,6 +77,12 @@ public class FaultService {
     String id = UUID.randomUUID().toString();
 
     Instant now = Instant.now(clock);
+    String normalizedStage =
+        (request.stage() != null && !request.stage().isBlank())
+            ? request.stage().trim().toUpperCase(Locale.ROOT)
+            : null;
+    FaultBehavior behavior =
+        request.behavior() != null ? request.behavior() : FaultBehavior.BEFORE_PROCESSING;
     FaultRuleEntity entity =
         new FaultRuleEntity(
             id,
@@ -84,6 +92,8 @@ public class FaultService {
             request.probability() != null ? request.probability() : 1.0,
             request.times(),
             request.seed(),
+            normalizedStage,
+            behavior,
             now);
 
     FaultRuleEntity saved = repository.save(entity);
@@ -189,6 +199,22 @@ public class FaultService {
     if (dto.times() != null && dto.times() <= 0) {
       throw new IllegalArgumentException("times must be greater than 0 if specified.");
     }
+    if (dto.stage() != null && !dto.stage().isBlank()) {
+      String trimmedStage = dto.stage().trim();
+      if (trimmedStage.length() > 64) {
+        throw new IllegalArgumentException("stage must be at most 64 characters.");
+      }
+      if (!FaultEvaluator.isSupportedStage(trimmedStage)) {
+        throw new IllegalArgumentException(
+            "Unsupported fault stage '%s'. Supported stages: DEBIT, DEBIT_SOURCE, CREDIT, CREDIT_DESTINATION, RESOLVE_CREDIT, REVERSAL, RESOLVE_REVERSAL."
+                .formatted(trimmedStage));
+      }
+    }
+    if (dto.behavior() == FaultBehavior.RESPONSE_LOST_AFTER_PROCESSING
+        && dto.type() != FaultType.TIMEOUT) {
+      throw new IllegalArgumentException(
+          "RESPONSE_LOST_AFTER_PROCESSING behavior is only supported for TIMEOUT faults.");
+    }
   }
 
   private FaultRuleDto toDto(FaultRuleEntity entity) {
@@ -199,6 +225,8 @@ public class FaultService {
         entity.getDelayMs(),
         entity.getProbability(),
         entity.getRemainingCount(),
-        entity.getSeed());
+        entity.getSeed(),
+        entity.getStage(),
+        entity.getBehavior() != null ? entity.getBehavior() : FaultBehavior.BEFORE_PROCESSING);
   }
 }

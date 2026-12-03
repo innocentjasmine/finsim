@@ -12,6 +12,7 @@ import static org.mockito.Mockito.when;
 import com.jayway.jsonpath.JsonPath;
 import io.github.mhnuk2007.finsim.faults.FaultService;
 import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient;
+import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient.LegResponsePayload;
 import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient.PaymentCallOutcome;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -20,6 +21,7 @@ import java.net.http.HttpRequest.BodyPublishers;
 import java.net.http.HttpResponse;
 import java.net.http.HttpResponse.BodyHandlers;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -445,5 +447,103 @@ class FaultApiTests {
 
     assertThat(unknownCount).isEqualTo(2);
     assertThat(completedCount).isEqualTo(4);
+  }
+
+  @Test
+  @DisplayName(
+      "Issue #189: stage and RESPONSE_LOST_AFTER_PROCESSING persist, validate, and recover via /resolve")
+  void stageTargetedLostAckPersistsValidatesAndRecoversForward() throws Exception {
+    // Reject unknown stage, oversized stage, and RESPONSE_LOST_AFTER_PROCESSING on DELAY
+    assertThat(
+            postFault(
+                    """
+                    {"target": "bank-b", "type": "TIMEOUT", "stage": "INVALID_STAGE"}
+                    """)
+                .statusCode())
+        .isEqualTo(400);
+    assertThat(
+            postFault(
+                    """
+                    {"target": "bank-b", "type": "TIMEOUT", "stage": "%s"}
+                    """
+                        .formatted("a".repeat(65)))
+                .statusCode())
+        .isEqualTo(400);
+    assertThat(
+            postFault(
+                    """
+                    {"target": "bank-b", "type": "DELAY", "delayMs": 100, "behavior": "RESPONSE_LOST_AFTER_PROCESSING"}
+                    """)
+                .statusCode())
+        .isEqualTo(400);
+    assertThat(
+            postFault(
+                    """
+                    {"target": "bank-b", "type": "TIMEOUT", "behavior": "INVALID_BEHAVIOR"}
+                    """)
+                .statusCode())
+        .isEqualTo(400);
+
+    HttpResponse<String> created =
+        postFault(
+            """
+            {
+              "target": "bank-b",
+              "stage": "credit",
+              "type": "TIMEOUT",
+              "behavior": "RESPONSE_LOST_AFTER_PROCESSING",
+              "times": 1
+            }
+            """);
+    assertThat(created.statusCode()).isEqualTo(201);
+    assertThat(JsonPath.<String>read(created.body(), "$.stage")).isEqualTo("CREDIT");
+    assertThat(JsonPath.<String>read(created.body(), "$.behavior"))
+        .isEqualTo("RESPONSE_LOST_AFTER_PROCESSING");
+
+    HttpResponse<String> listed = getFaults();
+    assertThat(listed.statusCode()).isEqualTo(200);
+    assertThat(JsonPath.<String>read(listed.body(), "$[0].stage")).isEqualTo("CREDIT");
+    assertThat(JsonPath.<String>read(listed.body(), "$[0].behavior"))
+        .isEqualTo("RESPONSE_LOST_AFTER_PROCESSING");
+
+    when(participantClient.applyLeg(eq("http://localhost:9001"), any(), any()))
+        .thenReturn(PaymentCallOutcome.completed("deb-lost-ack-ok"));
+    when(participantClient.applyLeg(eq("http://localhost:9002"), any(), any()))
+        .thenReturn(PaymentCallOutcome.completed("cred-applied-but-ack-lost"));
+
+    String key = "key-lost-ack-" + UUID.randomUUID();
+    String payload = transferJson("bank-a", "ACC-1", "bank-b", "ACC-2", "50.00", "REF-LOST-ACK");
+    HttpResponse<String> txRes = postTransfer("sandbox", key, payload);
+    assertThat(txRes.statusCode()).isEqualTo(201);
+    assertThat(JsonPath.<String>read(txRes.body(), "$.state")).isEqualTo("UNKNOWN");
+    assertThat(JsonPath.<String>read(txRes.body(), "$.pendingAction")).isEqualTo("RETRY_CREDIT");
+
+    String txId = JsonPath.read(txRes.body(), "$.transactionId");
+    // Participant bank-b STILL received the CREDIT leg before the response was dropped
+    verify(participantClient, times(1))
+        .applyLeg(eq("http://localhost:9002"), eq(txId + "-credit"), any());
+
+    when(participantClient.queryLegStatus(eq("http://localhost:9001"), eq(txId), eq("DEBIT")))
+        .thenReturn(
+            Optional.of(
+                new LegResponsePayload(
+                    txId, "DEBIT", "COMPLETED", null, "deb-lost-ack-ok", "SYNTHETIC")));
+    when(participantClient.queryLegStatus(eq("http://localhost:9002"), eq(txId), eq("CREDIT")))
+        .thenReturn(
+            Optional.of(
+                new LegResponsePayload(
+                    txId, "CREDIT", "COMPLETED", null, "cred-applied-but-ack-lost", "SYNTHETIC")));
+
+    HttpResponse<String> resolveRes =
+        http.send(
+            HttpRequest.newBuilder(
+                    URI.create(
+                        "http://localhost:" + port + "/api/v1/transfers/" + txId + "/resolve"))
+                .POST(BodyPublishers.noBody())
+                .build(),
+            BodyHandlers.ofString());
+    assertThat(resolveRes.statusCode()).isEqualTo(200);
+    assertThat(JsonPath.<String>read(resolveRes.body(), "$.state")).isEqualTo("COMPLETED");
+    assertThat(JsonPath.<String>read(resolveRes.body(), "$.pendingAction")).isEqualTo("NONE");
   }
 }

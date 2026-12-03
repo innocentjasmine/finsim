@@ -626,6 +626,37 @@ class FinSimCliTest {
   }
 
   @Test
+  void faultAddDispatchesStageAndBehaviorOptions() throws Exception {
+    String body =
+        "{\"faultId\":\"f-2\",\"target\":\"bank-b\",\"type\":\"TIMEOUT\",\"stage\":\"CREDIT\",\"behavior\":\"RESPONSE_LOST_AFTER_PROCESSING\"}";
+    String url = stubFinSim(201, body);
+
+    Result result =
+        run(
+            "fault",
+            "add",
+            "--finsim",
+            url,
+            "--target",
+            "bank-b",
+            "--type",
+            "timeout",
+            "--stage",
+            "credit",
+            "--behavior",
+            "response_lost_after_processing",
+            "--times",
+            "1");
+
+    assertThat(result.exit()).isZero();
+    assertThat(lastBody.get())
+        .contains("\"type\":\"TIMEOUT\"")
+        .contains("\"stage\":\"CREDIT\"")
+        .contains("\"behavior\":\"RESPONSE_LOST_AFTER_PROCESSING\"")
+        .contains("\"times\":1");
+  }
+
+  @Test
   void faultListDispatchesGetToFaults() throws Exception {
     String body = "[{\"faultId\":\"f-1\"}]";
     String url = stubFinSim(200, body);
@@ -783,14 +814,14 @@ class FinSimCliTest {
   }
 
   @Test
-  void scenarioRunLiveModeEnforcesStageRuleGuardAndExecutesAgainstRestApi(
+  void scenarioRunLiveModeSupportsStageTargetedAndResponseLostFaultRules(
       @org.junit.jupiter.api.io.TempDir Path tmpDir) throws Exception {
-    Path stagedScenario = tmpDir.resolve("staged.yaml");
+    Path stagedScenario = tmpDir.resolve("staged-lost-ack.yaml");
     Files.writeString(
         stagedScenario,
         """
         version: "finsim/scenario/v1"
-        name: "staged-live-guard"
+        name: "staged-live-lost-ack"
         network: "sandbox"
         seed: 10
         participants:
@@ -803,6 +834,8 @@ class FinSimCliTest {
             target: "bank-b"
             stage: "CREDIT"
             type: "TIMEOUT"
+            behavior: "RESPONSE_LOST_AFTER_PROCESSING"
+            times: 1
         steps:
           - step: 1
             action: "TRANSFER"
@@ -810,12 +843,86 @@ class FinSimCliTest {
             to: "bank-b:ACC-2"
             amount: "10.00"
             currency: "USD"
+            expectedState: "UNKNOWN"
+            expectedPendingAction: "RETRY_CREDIT"
+          - step: 2
+            action: "RESOLVE"
+            expectedState: "COMPLETED"
+        assertions:
+          trace:
+            mustIncludeEvents:
+              - kind: "FAULT_INJECTED"
+                faultId: "f-stage"
+              - kind: "STATE_CHANGE"
+                toState: "COMPLETED"
         """);
 
-    Result stageRejected = run("scenario", "run", stagedScenario.toString(), "--live");
-    assertThat(stageRejected.exit()).isEqualTo(CommandLine.ExitCode.USAGE);
-    assertThat(stageRejected.err()).contains("only supported in isolated scenario runs");
+    List<String> calls = new java.util.concurrent.CopyOnWriteArrayList<>();
+    AtomicReference<String> faultPostBody = new AtomicReference<>();
+    server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
+    server.createContext(
+        "/",
+        exchange -> {
+          String route = exchange.getRequestMethod() + " " + exchange.getRequestURI().getPath();
+          calls.add(route);
+          String resp;
+          int code;
+          if ("POST /api/v1/faults".equals(route)) {
+            faultPostBody.set(
+                new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            code = 201;
+            resp =
+                "{\"faultId\":\"srv-uuid-stage-1\",\"target\":\"bank-b\",\"stage\":\"CREDIT\",\"type\":\"TIMEOUT\",\"behavior\":\"RESPONSE_LOST_AFTER_PROCESSING\"}";
+          } else if ("POST /api/v1/networks/sandbox/transfers".equals(route)) {
+            code = 201;
+            resp =
+                "{\"transactionId\":\"tx-staged-1\",\"state\":\"UNKNOWN\",\"pendingAction\":\"RETRY_CREDIT\"}";
+          } else if ("POST /api/v1/transfers/tx-staged-1/resolve".equals(route)) {
+            code = 200;
+            resp =
+                "{\"transactionId\":\"tx-staged-1\",\"state\":\"COMPLETED\",\"pendingAction\":\"NONE\"}";
+          } else if ("GET /api/v1/transfers/tx-staged-1/trace".equals(route)) {
+            code = 200;
+            resp =
+                "{\"transactionId\":\"tx-staged-1\",\"events\":[{\"kind\":\"FAULT_INJECTED\",\"stage\":\"credit_destination\",\"target\":\"bank-b\",\"faultId\":\"srv-uuid-stage-1\"},{\"kind\":\"STATE_CHANGE\",\"stage\":\"resolve_credit\",\"fromState\":\"UNKNOWN\",\"toState\":\"COMPLETED\"}]}";
+          } else if ("DELETE /api/v1/faults/srv-uuid-stage-1".equals(route)) {
+            code = 204;
+            resp = "";
+          } else {
+            code = 404;
+            resp = "{}";
+          }
+          byte[] bytes = resp.getBytes(StandardCharsets.UTF_8);
+          exchange.getResponseHeaders().add("Content-Type", "application/json");
+          exchange.sendResponseHeaders(code, code == 204 ? -1 : bytes.length);
+          if (code != 204) {
+            exchange.getResponseBody().write(bytes);
+          }
+          exchange.close();
+        });
+    server.start();
+    String baseUrl = "http://localhost:" + server.getAddress().getPort();
 
+    Result stageOk =
+        run("scenario", "run", stagedScenario.toString(), "--live", "--finsim", baseUrl);
+    assertThat(stageOk.exit()).isZero();
+    assertThat(stageOk.out()).contains("Scenario PASSED.");
+    assertThat(faultPostBody.get())
+        .contains("\"stage\":\"CREDIT\"")
+        .contains("\"behavior\":\"RESPONSE_LOST_AFTER_PROCESSING\"")
+        .doesNotContain("\"faultId\"");
+    assertThat(calls)
+        .contains(
+            "POST /api/v1/faults",
+            "POST /api/v1/networks/sandbox/transfers",
+            "POST /api/v1/transfers/tx-staged-1/resolve",
+            "GET /api/v1/transfers/tx-staged-1/trace",
+            "DELETE /api/v1/faults/srv-uuid-stage-1");
+  }
+
+  @Test
+  void scenarioRunLiveModeExecutesBasicTimeoutRuleAgainstRestApi(
+      @org.junit.jupiter.api.io.TempDir Path tmpDir) throws Exception {
     Path liveScenario = tmpDir.resolve("live.yaml");
     Files.writeString(
         liveScenario,

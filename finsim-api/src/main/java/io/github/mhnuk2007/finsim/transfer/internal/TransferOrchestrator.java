@@ -26,11 +26,15 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 @Component
 public class TransferOrchestrator {
+
+  private static final Logger log = LoggerFactory.getLogger(TransferOrchestrator.class);
 
   private final Registry registry;
   private final ParticipantClient participantClient;
@@ -833,7 +837,24 @@ public class TransferOrchestrator {
         if (decision.faultType() == FaultType.TIMEOUT) {
           if (decision.behavior() == FaultBehavior.RESPONSE_LOST_AFTER_PROCESSING) {
             // Forward the payment leg so the participant processes it, then drop the response.
-            participantClient.applyLeg(baseUrl, idempotencyKey, payload);
+            try {
+              PaymentCallOutcome delivered =
+                  participantClient.applyLeg(baseUrl, idempotencyKey, payload);
+              log.debug(
+                  "RESPONSE_LOST_AFTER_PROCESSING forwarded leg tx={} stage={} target={} status={} reasonCode={}",
+                  transactionId,
+                  stage,
+                  targetInstitutionId,
+                  delivered != null ? delivered.status() : null,
+                  delivered != null ? delivered.reasonCode() : null);
+            } catch (RuntimeException ex) {
+              log.warn(
+                  "RESPONSE_LOST_AFTER_PROCESSING leg delivery failed tx={} stage={} target={}: {}",
+                  transactionId,
+                  stage,
+                  targetInstitutionId,
+                  ex.getMessage());
+            }
           }
           long durationMs = System.currentTimeMillis() - start;
           PaymentCallOutcome outcome =

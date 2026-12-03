@@ -1,6 +1,7 @@
 package io.github.mhnuk2007.finsim.faults;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -10,6 +11,7 @@ import static org.mockito.Mockito.when;
 
 import io.github.mhnuk2007.finsim.faults.internal.FaultRuleEntity;
 import io.github.mhnuk2007.finsim.faults.internal.FaultRuleRepository;
+import io.github.mhnuk2007.finsim.sim.FaultBehavior;
 import io.github.mhnuk2007.finsim.sim.FaultDecision;
 import io.github.mhnuk2007.finsim.sim.FaultEvaluator;
 import io.github.mhnuk2007.finsim.sim.FaultType;
@@ -100,5 +102,62 @@ class FaultServiceTest {
 
     assertThat(created.faultId()).isEqualTo("generated-id");
     verify(evaluator).resetPrng("generated-id");
+  }
+
+  @Test
+  @DisplayName("Stage targeting and RESPONSE_LOST_AFTER_PROCESSING map and validate cleanly")
+  void stageTargetingAndBehaviorMappingAndValidation() {
+    FaultRuleEntity stagedRule =
+        new FaultRuleEntity(
+            "f-staged",
+            "bank-b",
+            FaultType.TIMEOUT,
+            null,
+            1.0,
+            1,
+            42L,
+            "CREDIT",
+            FaultBehavior.RESPONSE_LOST_AFTER_PROCESSING,
+            NOW);
+    when(repository.findByTargetInstitutionIgnoreCase("bank-b")).thenReturn(List.of(stagedRule));
+    when(repository.decrementRemainingCountIfPositive(eq("f-staged"), any())).thenReturn(1);
+
+    assertThat(faultService.evaluateOutboundCall("bank-b", "debit_source").triggered()).isFalse();
+
+    FaultDecision creditHit = faultService.evaluateOutboundCall("bank-b", "credit_destination");
+    assertThat(creditHit.triggered()).isTrue();
+    assertThat(creditHit.behavior()).isEqualTo(FaultBehavior.RESPONSE_LOST_AFTER_PROCESSING);
+
+    assertThatThrownBy(
+            () ->
+                faultService.register(
+                    FaultRuleDto.of(
+                        null,
+                        "bank-b",
+                        FaultType.TIMEOUT,
+                        null,
+                        1.0,
+                        1,
+                        null,
+                        "BOGUS_STAGE",
+                        FaultBehavior.BEFORE_PROCESSING)))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("Unsupported fault stage");
+
+    assertThatThrownBy(
+            () ->
+                faultService.register(
+                    FaultRuleDto.of(
+                        null,
+                        "bank-b",
+                        FaultType.DELAY,
+                        50,
+                        1.0,
+                        1,
+                        null,
+                        "CREDIT",
+                        FaultBehavior.RESPONSE_LOST_AFTER_PROCESSING)))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("RESPONSE_LOST_AFTER_PROCESSING");
   }
 }

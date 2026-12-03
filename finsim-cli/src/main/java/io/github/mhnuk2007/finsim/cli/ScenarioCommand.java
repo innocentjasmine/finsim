@@ -1,6 +1,5 @@
 package io.github.mhnuk2007.finsim.cli;
 
-import io.github.mhnuk2007.finsim.sim.FaultBehavior;
 import io.github.mhnuk2007.finsim.sim.ScenarioDefinition;
 import io.github.mhnuk2007.finsim.sim.ScenarioDefinition.FaultRuleSpec;
 import io.github.mhnuk2007.finsim.sim.ScenarioDefinition.StepAction;
@@ -113,16 +112,6 @@ final class ScenarioCommand implements Runnable {
     }
 
     private Integer runLive(ScenarioDefinition scenario, PrintWriter out, PrintWriter err) {
-      for (FaultRuleSpec rule : scenario.faultRules()) {
-        if (rule.stage() != null
-            || rule.behavior() == FaultBehavior.RESPONSE_LOST_AFTER_PROCESSING) {
-          err.println(
-              "Fault rule '"
-                  + rule.id()
-                  + "' uses stage targeting or RESPONSE_LOST_AFTER_PROCESSING, which is only supported in isolated scenario runs.");
-          return CommandLine.ExitCode.USAGE;
-        }
-      }
       for (StepSpec step : scenario.steps()) {
         if (step.action() == StepAction.ADVANCE_TIME) {
           err.println(
@@ -155,6 +144,12 @@ final class ScenarioCommand implements Runnable {
           }
           if (rule.times() != null) {
             body.append(",\"times\":").append(rule.times());
+          }
+          if (rule.stage() != null && !rule.stage().isBlank()) {
+            body.append(",\"stage\":").append(Json.quote(rule.stage().trim().toUpperCase()));
+          }
+          if (rule.behavior() != null) {
+            body.append(",\"behavior\":").append(Json.quote(rule.behavior().name()));
           }
           body.append(",\"seed\":").append(rule.seed() != null ? rule.seed() : scenario.seed());
           body.append("}");

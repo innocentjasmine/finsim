@@ -522,6 +522,18 @@ public class FinSimCli implements Runnable {
       @Option(names = "--seed", description = "PRNG seed for reproducible probabilistic faults.")
       Long seed;
 
+      @Option(
+          names = "--stage",
+          description =
+              "Optional stage filter (DEBIT, CREDIT, REVERSAL, DEBIT_SOURCE, CREDIT_DESTINATION, RESOLVE_CREDIT, RESOLVE_REVERSAL).")
+      String stage;
+
+      @Option(
+          names = "--behavior",
+          description =
+              "Fault behavior for TIMEOUT: BEFORE_PROCESSING (default), RESPONSE_LOST_AFTER_PROCESSING.")
+      String behavior;
+
       @Override
       FinSimClient.Response execute(FinSimClient client) throws IOException, InterruptedException {
         StringBuilder sb = new StringBuilder();
@@ -541,6 +553,12 @@ public class FinSimCli implements Runnable {
         }
         if (seed != null) {
           sb.append(",\"seed\":").append(seed);
+        }
+        if (stage != null && !stage.isBlank()) {
+          sb.append(",\"stage\":").append(Json.quote(stage.trim().toUpperCase()));
+        }
+        if (behavior != null && !behavior.isBlank()) {
+          sb.append(",\"behavior\":").append(Json.quote(behavior.trim().toUpperCase()));
         }
         sb.append("}");
         return client.post("/api/v1/faults", sb.toString());

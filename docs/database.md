@@ -13,7 +13,8 @@ FinSim uses **PostgreSQL 17** exclusively across all environments. There is no H
   - `finsim-api/src/main/resources/db/migration/V3__widen_transfer_amount_scale.sql`: widens `transfers.amount` from `NUMERIC(18, 4)` to `NUMERIC(22, 8)` to align with the 8-decimal Money domain model and high-precision/crypto amounts (closed #46 in #66).
   - `finsim-api/src/main/resources/db/migration/V4__add_fault_rule_seed.sql`: adds `seed` column (`BIGINT`) to `fault_rules` table to enable deterministic pseudo-random number generator (PRNG) evaluation for probabilistic faults (closed #22 in #89).
   - `finsim-api/src/main/resources/db/migration/V5__add_transfer_trace_events.sql`: creates `transfer_trace_events` table to record chronological execution traces across lifecycle stages, state changes, participant outbound HTTP calls with request/response durations, and injected faults (closed #23 in #110).
-  - Version numbering is globally sequential (`V1`, `V2`, `V3`, `V4`, `V5`, ...) across all modules.
+  - `finsim-api/src/main/resources/db/migration/V6__add_fault_rule_stage_and_behavior.sql`: adds `stage` and `behavior` columns to `fault_rules` so stage-targeted rules and `RESPONSE_LOST_AFTER_PROCESSING` persist cleanly (issue #189).
+  - Version numbering is globally sequential (`V1`, `V2`, `V3`, `V4`, `V5`, `V6`, ...) across all modules.
 - **Common Audit and Concurrency Columns**: Every persistent entity table maintains:
   - `created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP`
   - `updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP`
@@ -100,6 +101,8 @@ Simulation rules injected dynamically to simulate real-world network anomalies.
 | `probability` | `DOUBLE PRECISION` | `NOT NULL DEFAULT 1.0` | Probability between 0.0 and 1.0 |
 | `remaining_count` | `INTEGER` | Nullable | Executions remaining before expiration (null = infinite) |
 | `seed` | `BIGINT` | Nullable | Deterministic PRNG seed for reproducible probabilistic fault injection (issue #22) |
+| `stage` | `VARCHAR(64)` | Nullable | Optional workflow stage filter (e.g. `DEBIT`, `CREDIT`, `REVERSAL`, or concrete stage) |
+| `behavior` | `VARCHAR(48)` | `NOT NULL DEFAULT 'BEFORE_PROCESSING'` | Delivery behavior (`BEFORE_PROCESSING` or `RESPONSE_LOST_AFTER_PROCESSING`) |
 | `version` | `BIGINT` | `NOT NULL DEFAULT 0` | Optimistic locking version |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT CURRENT_TIMESTAMP` | Creation timestamp |
 | `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT CURRENT_TIMESTAMP` | Last updated timestamp |
