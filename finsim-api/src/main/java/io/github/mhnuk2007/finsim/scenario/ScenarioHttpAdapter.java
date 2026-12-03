@@ -150,8 +150,14 @@ public final class ScenarioHttpAdapter extends BaseScenarioExecutor {
       raw.put("provenance", body.provenance());
       return Optional.of(
           new LegQueryResult(body.status(), body.reasonCode(), body.participantReference(), raw));
+    } catch (RestClientResponseException ex) {
+      if (ex.getStatusCode().value() == 404) {
+        return Optional.empty();
+      }
+      throw new LegQueryFailedException(
+          "HTTP " + ex.getStatusCode().value() + ": " + ex.getMessage(), ex);
     } catch (RestClientException ex) {
-      return Optional.empty();
+      throw new LegQueryFailedException(ex.getMessage(), ex);
     }
   }
 

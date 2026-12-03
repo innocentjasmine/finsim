@@ -54,6 +54,17 @@ public abstract class BaseScenarioExecutor implements ScenarioExecutor {
   public record LegQueryResult(
       String status, String reasonCode, String participantReference, Map<String, Object> rawBody) {}
 
+  /** Signals a non-404 participant status query failure (e.g., 5xx or transport timeout). */
+  public static final class LegQueryFailedException extends RuntimeException {
+    public LegQueryFailedException(String message) {
+      super(message);
+    }
+
+    public LegQueryFailedException(String message, Throwable cause) {
+      super(message, cause);
+    }
+  }
+
   private final Clock wallClock = Clock.systemUTC();
   private final List<FaultRule> faultRules = new ArrayList<>();
   private final FaultEvaluator faultEvaluator = new FaultEvaluator();
@@ -339,8 +350,14 @@ public abstract class BaseScenarioExecutor implements ScenarioExecutor {
       return resolvePendingReversal(step.step(), transfer);
     }
 
-    Optional<LegQueryResult> debitStatus =
-        queryLeg(transactionId, "query_debit", transfer.fromInst, transactionId, "DEBIT");
+    Optional<LegQueryResult> debitStatus;
+    try {
+      debitStatus =
+          queryLeg(transactionId, "query_debit", transfer.fromInst, transactionId, "DEBIT");
+    } catch (LegQueryFailedException ex) {
+      // ADR 0001 Row 7: Query timed out or errored -> stay UNKNOWN without guessing.
+      return transfer.toStepOutcome(step.step(), StepAction.RESOLVE);
+    }
     if (debitStatus.isEmpty()) {
       transfer.state = "REJECTED";
       transfer.reasonCode = "FINSIM_TIMEOUT";
@@ -360,8 +377,14 @@ public abstract class BaseScenarioExecutor implements ScenarioExecutor {
     }
     confirmDebitOnce(transfer);
 
-    Optional<LegQueryResult> creditStatus =
-        queryLeg(transactionId, "query_credit", transfer.toInst, transactionId, "CREDIT");
+    Optional<LegQueryResult> creditStatus;
+    try {
+      creditStatus =
+          queryLeg(transactionId, "query_credit", transfer.toInst, transactionId, "CREDIT");
+    } catch (LegQueryFailedException ex) {
+      // ADR 0001 Row 7: Credit query timed out or errored -> stay UNKNOWN; do not blindly resend.
+      return transfer.toStepOutcome(step.step(), StepAction.RESOLVE);
+    }
     if (creditStatus.isPresent()) {
       String status = creditStatus.get().status();
       if ("COMPLETED".equalsIgnoreCase(status)) {
@@ -412,8 +435,14 @@ public abstract class BaseScenarioExecutor implements ScenarioExecutor {
   private StepOutcome resolvePendingReversal(int stepIndex, TransferRecord transfer) {
     String revId = transfer.transactionId + "-rev";
     String destReason = nonBlankOr(transfer.pendingReversalReason, "REJECTED");
-    Optional<LegQueryResult> revStatus =
-        queryLeg(transfer.transactionId, "query_reversal", transfer.fromInst, revId, "CREDIT");
+    Optional<LegQueryResult> revStatus;
+    try {
+      revStatus =
+          queryLeg(transfer.transactionId, "query_reversal", transfer.fromInst, revId, "CREDIT");
+    } catch (LegQueryFailedException ex) {
+      // ADR 0001 Row 7: Reversal query timed out or errored -> stay UNKNOWN with REVERSE_DEBIT.
+      return transfer.toStepOutcome(stepIndex, StepAction.RESOLVE);
+    }
     if (revStatus.isPresent()) {
       String status = revStatus.get().status();
       if ("COMPLETED".equalsIgnoreCase(status)) {
@@ -577,21 +606,38 @@ public abstract class BaseScenarioExecutor implements ScenarioExecutor {
     long startNs = System.nanoTime();
     Instant callAt = wallNow();
     Instant callVirtualAt = virtualNow();
-    Optional<LegQueryResult> res = fetchLegStatus(targetInst, legTxId, direction);
-    long durationMs = (System.nanoTime() - startNs) / 1_000_000L;
-    traceEvents.add(
-        TraceEvent.outboundCall(
-                transferId,
-                stage,
-                targetInst,
-                "GET",
-                endpoint,
-                Map.of("transactionId", legTxId, "leg", direction),
-                res.map(LegQueryResult::rawBody).orElse(null),
-                durationMs,
-                callAt)
-            .withVirtualAt(callVirtualAt));
-    return res;
+    try {
+      Optional<LegQueryResult> res = fetchLegStatus(targetInst, legTxId, direction);
+      long durationMs = (System.nanoTime() - startNs) / 1_000_000L;
+      traceEvents.add(
+          TraceEvent.outboundCall(
+                  transferId,
+                  stage,
+                  targetInst,
+                  "GET",
+                  endpoint,
+                  Map.of("transactionId", legTxId, "leg", direction),
+                  res.map(LegQueryResult::rawBody).orElse(null),
+                  durationMs,
+                  callAt)
+              .withVirtualAt(callVirtualAt));
+      return res;
+    } catch (LegQueryFailedException ex) {
+      long durationMs = (System.nanoTime() - startNs) / 1_000_000L;
+      traceEvents.add(
+          TraceEvent.outboundCall(
+                  transferId,
+                  stage,
+                  targetInst,
+                  "GET",
+                  endpoint,
+                  Map.of("transactionId", legTxId, "leg", direction),
+                  Map.of("error", String.valueOf(ex.getMessage())),
+                  durationMs,
+                  callAt)
+              .withVirtualAt(callVirtualAt));
+      throw ex;
+    }
   }
 
   private void confirmDebitOnce(TransferRecord t) {
