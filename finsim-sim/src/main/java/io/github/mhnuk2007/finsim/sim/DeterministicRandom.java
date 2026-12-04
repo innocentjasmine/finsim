@@ -14,4 +14,8 @@ public final class DeterministicRandom {
   public synchronized double nextDouble() {
     return random.nextDouble();
   }
+
+  public synchronized int nextInt(int bound) {
+    return random.nextInt(bound);
+  }
 }

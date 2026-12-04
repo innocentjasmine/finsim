@@ -6,7 +6,7 @@ spring:
 
 finsim:
   registry:
-    internal-hosts: ${FINSIM_REGISTRY_INTERNAL_HOSTS:bank-a,bank-b}
+    internal-hosts: ${FINSIM_REGISTRY_INTERNAL_HOSTS:bank-a,bank-b,atm-01}
     seed:
       institutions:
         - id: bank-a
@@ -19,3 +19,8 @@ finsim:
           type: BANK
           base-url: http://bank-b:9002
           capabilities: [ACCOUNT_DEBIT, ACCOUNT_CREDIT, STATUS_QUERY]
+        - id: atm-01
+          name: ATM 01 (sample, Java)
+          type: ATM
+          base-url: http://atm-01:9005
+          capabilities: [CASH_DISPENSE, STATUS_QUERY]

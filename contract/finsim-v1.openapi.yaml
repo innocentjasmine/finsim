@@ -118,6 +118,62 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
 
+  /finsim/v1/atm/dispenses:
+    post:
+      tags: [Participant contract]
+      operationId: createAtmDispense
+      summary: Execute a physical cash dispense command at an ATM participant.
+      description: |
+        Implemented by ATM participants declaring CASH_DISPENSE. Idempotent by Idempotency-Key.
+        Returns DISPENSED, PARTIALLY_DISPENSED, NOT_DISPENSED, or DIAGNOSTICS_PENDING.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AtmDispenseRequest" }
+      responses:
+        "200":
+          description: Replay of an earlier identical dispense command.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DispenseResult" }
+        "201":
+          description: Physical dispense outcome established or diagnostics pending.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DispenseResult" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          $ref: "#/components/responses/IdempotencyConflict"
+        "422":
+          description: Impossible dispense or conservation/cassette rejection.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /finsim/v1/atm/dispenses/{transactionId}:
+    get:
+      tags: [Participant contract]
+      operationId: getAtmDispenseStatus
+      summary: Query authoritative physical dispense outcome for an ATM withdrawal.
+      description: FinSim uses this during UNKNOWN resolution; returns DIAGNOSTICS_PENDING when unsettled or 404 when never received.
+      parameters:
+        - $ref: "#/components/parameters/TransactionId"
+      responses:
+        "200":
+          description: Physical dispense status.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DispenseResult" }
+        "404":
+          description: The ATM terminal has no record of this dispense command.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
   /api/v1/networks/{networkId}/directory:
     get:
       tags: [Network API]
@@ -180,6 +236,101 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
         "409":
           $ref: "#/components/responses/IdempotencyConflict"
+
+  /api/v1/networks/{networkId}/atm/withdrawals:
+    post:
+      tags: [Network API]
+      operationId: createAtmWithdrawal
+      summary: Start an ATM cash withdrawal backed by a financial debit and physical dispense.
+      description: |
+        Debits the customer account at the issuing bank and issues a physical dispense command
+        to an ATM terminal declaring CASH_DISPENSE and STATUS_QUERY. Compensates any unfulfilled amount
+        idempotently per ADR 0002.
+      parameters:
+        - name: networkId
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AtmWithdrawalRequest" }
+      responses:
+        "201":
+          description: ATM withdrawal accepted and orchestrated.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Transfer" }
+        "200":
+          description: Replay of an earlier identical ATM withdrawal request.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Transfer" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          description: Network not found.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          $ref: "#/components/responses/IdempotencyConflict"
+
+  /api/v1/atm/withdrawals/{transactionId}:
+    get:
+      tags: [Network API]
+      operationId: getAtmWithdrawal
+      summary: Current hardware dispense and adjustment state for an ATM withdrawal.
+      description: Returns requested, dispensed, and unfulfilled amounts, physical hardware status, and reconciliation flags.
+      parameters:
+        - $ref: "#/components/parameters/TransactionId"
+      responses:
+        "200":
+          description: ATM withdrawal details.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AtmWithdrawalResponse" }
+        "404":
+          description: Unknown ATM withdrawal transaction.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /api/v1/atm/withdrawals/{transactionId}/confirmations:
+    post:
+      tags: [Network API]
+      operationId: confirmAtmDispense
+      summary: Deliver an idempotent physical dispense confirmation callback for an ATM withdrawal.
+      description: |
+        Identical repeated DISPENSE_STATUS_CONFIRMED notifications are idempotent no-ops;
+        contradictory outcomes fail with 409 ATM_CONFLICTING_OUTCOME without issuing duplicate compensation.
+      parameters:
+        - $ref: "#/components/parameters/TransactionId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DispenseResult" }
+      responses:
+        "200":
+          description: Withdrawal confirmation accepted or idempotently replayed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AtmWithdrawalResponse" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          description: Unknown ATM withdrawal transaction.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: Conflicting physical dispense outcome reported (ATM_CONFLICTING_OUTCOME).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
 
   /api/v1/transfers/{transactionId}:
     get:
@@ -504,10 +655,10 @@ components:
       type: object
       required: [institutionType, capabilities]
       properties:
-        institutionType: { type: string, enum: [BANK, MERCHANT, PAYMENT_GATEWAY, CUSTOM] }
+        institutionType: { $ref: "#/components/schemas/InstitutionType" }
         capabilities:
           type: array
-          items: { type: string, enum: [ACCOUNT_DEBIT, ACCOUNT_CREDIT, STATUS_QUERY] }
+          items: { $ref: "#/components/schemas/Capability" }
         currencies:
           type: array
           items: { type: string }
@@ -583,8 +734,8 @@ components:
         emittedBy: { type: string, enum: [FINSIM, SOURCE, DESTINATION] }
         pendingAction:
           type: string
-          enum: [NONE, RETRY_CREDIT, REVERSE_DEBIT]
-          description: Populated while the state is UNKNOWN. Tells the caller what resolve will do next. See ADR 0001.
+          enum: [NONE, RETRY_CREDIT, REVERSE_DEBIT, QUERY_DISPENSE, COMPENSATE_UNFULFILLED]
+          description: Populated while the state is UNKNOWN. Tells the caller what resolve will do next. See ADR 0001 and ADR 0002.
         needsManualReview:
           type: boolean
           description: True when automatic resolution cannot proceed (for example the reversal was rejected).
@@ -655,6 +806,9 @@ components:
             - RESOLVE_CREDIT
             - REVERSAL
             - RESOLVE_REVERSAL
+            - ATM_DISPENSE
+            - QUERY_DISPENSE
+            - COMPENSATE_UNFULFILLED
           description: Optional workflow stage filter (matches all stages when omitted).
         behavior:
           type: string
@@ -665,13 +819,74 @@ components:
 
     InstitutionType:
       type: string
-      enum: [BANK, MERCHANT, PAYMENT_GATEWAY, CUSTOM]
+      enum: [BANK, MERCHANT, PAYMENT_GATEWAY, ATM, CUSTOM]
       description: The kinds of institution that can join a FinSim network.
 
     Capability:
       type: string
-      enum: [ACCOUNT_DEBIT, ACCOUNT_CREDIT, STATUS_QUERY]
+      enum: [ACCOUNT_DEBIT, ACCOUNT_CREDIT, STATUS_QUERY, CASH_DISPENSE]
       description: Operations an institution can declare. FinSim routes only to declared capabilities.
+
+    AtmDispenseStatus:
+      type: string
+      enum: [DISPENSED, PARTIALLY_DISPENSED, NOT_DISPENSED, DIAGNOSTICS_PENDING]
+      description: Physical hardware dispense outcome reported by an ATM participant (never TransferState.UNKNOWN).
+
+    AtmDispenseRequest:
+      type: object
+      required: [transactionId, terminalId, money, reference, provenance]
+      properties:
+        transactionId: { type: string, maxLength: 60 }
+        terminalId: { type: string, examples: [atm-01] }
+        money: { $ref: "#/components/schemas/Money" }
+        reference: { type: string, maxLength: 140 }
+        provenance: { $ref: "#/components/schemas/Provenance" }
+
+    DispenseResult:
+      type: object
+      required: [eventType, terminalId, transactionId, currency, requestedAmount, dispensedAmount, unfulfilledAmount, status, provenance]
+      properties:
+        eventType: { type: string, enum: [DISPENSE_STATUS_CONFIRMED, DISPENSE_DIAGNOSTICS_PENDING] }
+        terminalId: { type: string, examples: [atm-01] }
+        transactionId: { type: string }
+        currency: { type: string, pattern: '^[A-Z]{3}$', examples: [USD] }
+        requestedAmount: { type: string, pattern: '^\d+(\.\d{1,8})?$', examples: ["200.00"] }
+        dispensedAmount: { type: string, pattern: '^\d+(\.\d{1,8})?$', examples: ["80.00"] }
+        unfulfilledAmount: { type: string, pattern: '^\d+(\.\d{1,8})?$', examples: ["120.00"] }
+        status: { $ref: "#/components/schemas/AtmDispenseStatus" }
+        reasonCode: { type: string, examples: [ATM_HARDWARE_FAULT, ATM_CASSETTE_DEPLETED] }
+        provenance: { $ref: "#/components/schemas/Provenance" }
+
+    AtmWithdrawalRequest:
+      type: object
+      required: [from, terminalId, money, reference]
+      properties:
+        from: { $ref: "#/components/schemas/AccountRef" }
+        terminalId: { type: string, examples: [atm-01] }
+        money: { $ref: "#/components/schemas/Money" }
+        reference: { type: string, maxLength: 140 }
+
+    AtmWithdrawalResponse:
+      type: object
+      required: [transactionId, networkId, terminalId, state, pendingAction, needsManualReview, requestedAmount, currency, hardwareState, adjustmentTransactionId, adjustmentIdempotencyKey, conflictingEventDetected, from, provenance]
+      properties:
+        transactionId: { type: string }
+        networkId: { type: string }
+        terminalId: { type: string }
+        state: { $ref: "#/components/schemas/TransferState" }
+        pendingAction: { type: string, enum: [NONE, RETRY_CREDIT, REVERSE_DEBIT, QUERY_DISPENSE, COMPENSATE_UNFULFILLED] }
+        needsManualReview: { type: boolean }
+        requestedAmount: { type: string }
+        dispensedAmount: { type: string }
+        unfulfilledAmount: { type: string }
+        currency: { type: string }
+        hardwareState: { type: string }
+        reasonCode: { type: string }
+        adjustmentTransactionId: { type: string }
+        adjustmentIdempotencyKey: { type: string }
+        conflictingEventDetected: { type: boolean }
+        from: { $ref: "#/components/schemas/AccountRef" }
+        provenance: { $ref: "#/components/schemas/Provenance" }
 
     InstitutionStatus:
       type: string
@@ -794,11 +1009,11 @@ components:
       properties:
         id: { type: string, examples: [bank-a] }
         name: { type: string, examples: [First Synthetic Bank] }
-        type: { type: string, enum: [BANK, MERCHANT, PAYMENT_GATEWAY, CUSTOM] }
+        type: { $ref: "#/components/schemas/InstitutionType" }
         baseUrl: { type: string, format: uri, examples: ["http://localhost:9001"] }
         capabilities:
           type: array
-          items: { type: string, enum: [ACCOUNT_DEBIT, ACCOUNT_CREDIT, STATUS_QUERY] }
+          items: { $ref: "#/components/schemas/Capability" }
         status: { type: string, enum: [ACTIVE, SUSPENDED] }
         provenance: { $ref: "#/components/schemas/Provenance" }
 

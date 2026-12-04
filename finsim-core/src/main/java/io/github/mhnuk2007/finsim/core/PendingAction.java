@@ -8,5 +8,7 @@ package io.github.mhnuk2007.finsim.core;
 public enum PendingAction {
   NONE,
   RETRY_CREDIT,
-  REVERSE_DEBIT
+  REVERSE_DEBIT,
+  QUERY_DISPENSE,
+  COMPENSATE_UNFULFILLED
 }

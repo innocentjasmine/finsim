@@ -59,7 +59,11 @@ public enum ReasonCode {
       "CAPABILITY_NOT_SUPPORTED", "Institution lacks declared capability for leg", false),
   ROUTING_ERROR("ROUTING_ERROR", "Institution or currency not routable on network", false),
   INVALID_ACCOUNT(
-      "INVALID_ACCOUNT", "Source and destination accounts must not be identical", false);
+      "INVALID_ACCOUNT", "Source and destination accounts must not be identical", false),
+  ATM_HARDWARE_FAULT("ATM_HARDWARE_FAULT", "ATM dispenser hardware fault or partial jam", false),
+  ATM_CASSETTE_DEPLETED("ATM_CASSETTE_DEPLETED", "ATM cash cassette inventory depleted", false),
+  ATM_CONFLICTING_OUTCOME(
+      "ATM_CONFLICTING_OUTCOME", "Conflicting physical ATM dispense outcome reported", false);
 
   private static final Map<String, ReasonCode> BY_CODE =
       Collections.unmodifiableMap(

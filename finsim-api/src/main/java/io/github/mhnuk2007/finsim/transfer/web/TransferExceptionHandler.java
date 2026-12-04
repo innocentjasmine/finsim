@@ -2,6 +2,7 @@ package io.github.mhnuk2007.finsim.transfer.web;
 
 import io.github.mhnuk2007.finsim.core.ApiErrorCode;
 import io.github.mhnuk2007.finsim.transfer.TransferDtos.ErrorResponse;
+import io.github.mhnuk2007.finsim.transfer.TransferExceptions.ConflictingDispenseOutcomeException;
 import io.github.mhnuk2007.finsim.transfer.TransferExceptions.IdempotencyConflictException;
 import io.github.mhnuk2007.finsim.transfer.TransferExceptions.InvalidTransferRequestException;
 import io.github.mhnuk2007.finsim.transfer.TransferExceptions.MissingIdempotencyKeyException;
@@ -46,6 +47,13 @@ public class TransferExceptionHandler {
   @ExceptionHandler(TransferNotResolvableException.class)
   public ResponseEntity<ErrorResponse> handleTransferNotResolvable(
       TransferNotResolvableException ex) {
+    return ResponseEntity.status(HttpStatus.CONFLICT)
+        .body(new ErrorResponse(ex.code(), ex.getMessage()));
+  }
+
+  @ExceptionHandler(ConflictingDispenseOutcomeException.class)
+  public ResponseEntity<ErrorResponse> handleConflictingDispenseOutcome(
+      ConflictingDispenseOutcomeException ex) {
     return ResponseEntity.status(HttpStatus.CONFLICT)
         .body(new ErrorResponse(ex.code(), ex.getMessage()));
   }

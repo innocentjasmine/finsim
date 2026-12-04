@@ -5,5 +5,6 @@ public enum InstitutionType {
   BANK,
   MERCHANT,
   PAYMENT_GATEWAY,
+  ATM,
   CUSTOM
 }

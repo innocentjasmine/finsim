@@ -216,6 +216,9 @@ class FaultEvaluatorTest {
     assertThat(FaultEvaluator.isSupportedStage("credit")).isTrue();
     assertThat(FaultEvaluator.isSupportedStage("CREDIT_DESTINATION")).isTrue();
     assertThat(FaultEvaluator.isSupportedStage("resolve_reversal")).isTrue();
+    assertThat(FaultEvaluator.isSupportedStage("ATM_DISPENSE")).isTrue();
+    assertThat(FaultEvaluator.isSupportedStage("QUERY_DISPENSE")).isTrue();
+    assertThat(FaultEvaluator.isSupportedStage("COMPENSATE_UNFULFILLED")).isTrue();
     assertThat(FaultEvaluator.isSupportedStage("UNKNOWN_STAGE")).isFalse();
     assertThat(FaultEvaluator.isSupportedStage(" ")).isFalse();
   }

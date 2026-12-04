@@ -55,6 +55,19 @@ class OpenApiDocumentationTests {
             JsonPath.<Object>read(
                 response.body(), "$.paths['/api/v1/transfers/{transactionId}/trace']"))
         .isNotNull();
+    assertThat(
+            JsonPath.<Object>read(
+                response.body(), "$.paths['/api/v1/networks/{networkId}/atm/withdrawals']"))
+        .isNotNull();
+    assertThat(
+            JsonPath.<Object>read(
+                response.body(), "$.paths['/api/v1/atm/withdrawals/{transactionId}']"))
+        .isNotNull();
+    assertThat(
+            JsonPath.<Object>read(
+                response.body(),
+                "$.paths['/api/v1/atm/withdrawals/{transactionId}/confirmations']"))
+        .isNotNull();
   }
 
   @Test

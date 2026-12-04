@@ -58,4 +58,10 @@ public final class TransferExceptions {
       super(ApiErrorCode.TRANSFER_NOT_RESOLVABLE, message);
     }
   }
+
+  public static class ConflictingDispenseOutcomeException extends TransferException {
+    public ConflictingDispenseOutcomeException(String message) {
+      super("ATM_CONFLICTING_OUTCOME", message);
+    }
+  }
 }

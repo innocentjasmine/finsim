@@ -4,5 +4,6 @@ package io.github.mhnuk2007.finsim.registry;
 public enum Capability {
   ACCOUNT_DEBIT,
   ACCOUNT_CREDIT,
-  STATUS_QUERY
+  STATUS_QUERY,
+  CASH_DISPENSE
 }

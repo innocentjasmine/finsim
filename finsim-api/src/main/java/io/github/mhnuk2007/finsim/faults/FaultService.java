@@ -206,7 +206,7 @@ public class FaultService {
       }
       if (!FaultEvaluator.isSupportedStage(trimmedStage)) {
         throw new IllegalArgumentException(
-            "Unsupported fault stage '%s'. Supported stages: DEBIT, DEBIT_SOURCE, CREDIT, CREDIT_DESTINATION, RESOLVE_CREDIT, REVERSAL, RESOLVE_REVERSAL."
+            "Unsupported fault stage '%s'. Supported stages: DEBIT, DEBIT_SOURCE, CREDIT, CREDIT_DESTINATION, RESOLVE_CREDIT, REVERSAL, RESOLVE_REVERSAL, ATM_DISPENSE, QUERY_DISPENSE, COMPENSATE_UNFULFILLED."
                 .formatted(trimmedStage));
       }
     }

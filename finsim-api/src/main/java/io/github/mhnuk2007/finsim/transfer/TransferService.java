@@ -10,6 +10,9 @@ import io.github.mhnuk2007.finsim.transfer.TransferExceptions.MissingIdempotency
 import io.github.mhnuk2007.finsim.transfer.TransferExceptions.ReconciliationRequiredException;
 import io.github.mhnuk2007.finsim.transfer.TransferExceptions.TransferNotFoundException;
 import io.github.mhnuk2007.finsim.transfer.TransferExceptions.TransferNotResolvableException;
+import io.github.mhnuk2007.finsim.transfer.internal.AtmWithdrawalEntity;
+import io.github.mhnuk2007.finsim.transfer.internal.AtmWithdrawalOrchestrator;
+import io.github.mhnuk2007.finsim.transfer.internal.AtmWithdrawalRepository;
 import io.github.mhnuk2007.finsim.transfer.internal.TransferEntity;
 import io.github.mhnuk2007.finsim.transfer.internal.TransferOrchestrator;
 import io.github.mhnuk2007.finsim.transfer.internal.TransferRepository;
@@ -40,24 +43,38 @@ public class TransferService {
   private final TransferStageRepository stageRepository;
   private final TransferOrchestrator orchestrator;
   private final TransferTraceRecorder traceRecorder;
+  private final AtmWithdrawalRepository atmWithdrawalRepository;
+  private final AtmWithdrawalOrchestrator atmWithdrawalOrchestrator;
 
   @Autowired
   public TransferService(
       TransferRepository transferRepository,
       TransferStageRepository stageRepository,
       TransferOrchestrator orchestrator,
-      TransferTraceRecorder traceRecorder) {
+      TransferTraceRecorder traceRecorder,
+      AtmWithdrawalRepository atmWithdrawalRepository,
+      AtmWithdrawalOrchestrator atmWithdrawalOrchestrator) {
     this.transferRepository = transferRepository;
     this.stageRepository = stageRepository;
     this.orchestrator = orchestrator;
     this.traceRecorder = traceRecorder;
+    this.atmWithdrawalRepository = atmWithdrawalRepository;
+    this.atmWithdrawalOrchestrator = atmWithdrawalOrchestrator;
+  }
+
+  public TransferService(
+      TransferRepository transferRepository,
+      TransferStageRepository stageRepository,
+      TransferOrchestrator orchestrator,
+      TransferTraceRecorder traceRecorder) {
+    this(transferRepository, stageRepository, orchestrator, traceRecorder, null, null);
   }
 
   public TransferService(
       TransferRepository transferRepository,
       TransferStageRepository stageRepository,
       TransferOrchestrator orchestrator) {
-    this(transferRepository, stageRepository, orchestrator, null);
+    this(transferRepository, stageRepository, orchestrator, null, null, null);
   }
 
   /**
@@ -157,6 +174,12 @@ public class TransferService {
               .formatted(transactionId, transfer.getState()));
     }
     try {
+      if (atmWithdrawalRepository != null && atmWithdrawalOrchestrator != null) {
+        Optional<AtmWithdrawalEntity> atmOpt = atmWithdrawalRepository.findById(transactionId);
+        if (atmOpt.isPresent()) {
+          return atmWithdrawalOrchestrator.resolve(transfer, atmOpt.get());
+        }
+      }
       return orchestrator.resolve(transfer);
     } catch (org.springframework.dao.OptimisticLockingFailureException
         | jakarta.persistence.OptimisticLockException ex) {

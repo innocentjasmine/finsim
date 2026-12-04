@@ -39,8 +39,31 @@ class DatabaseMigrationTests {
               "transfers",
               "transfer_stages",
               "transfer_trace_events",
+              "atm_withdrawals",
               "fault_rules",
               "flyway_schema_history");
+
+      List<String> atmColumns = new ArrayList<>();
+      try (ResultSet rs = metaData.getColumns(null, null, "atm_withdrawals", "%")) {
+        while (rs.next()) {
+          atmColumns.add(rs.getString("COLUMN_NAME").toLowerCase());
+        }
+      }
+      assertThat(atmColumns)
+          .as("Table atm_withdrawals must contain ADR 0002 columns")
+          .contains(
+              "transfer_id",
+              "terminal_id",
+              "requested_amount",
+              "dispensed_amount",
+              "unfulfilled_amount",
+              "currency",
+              "hardware_state",
+              "reason_code",
+              "adjustment_transaction_id",
+              "adjustment_idempotency_key",
+              "conflicting_event_detected",
+              "provenance");
 
       // Verify common columns exist on primary entity tables: id, created_at, updated_at, version
       for (String table : List.of("institutions", "transfers", "fault_rules")) {

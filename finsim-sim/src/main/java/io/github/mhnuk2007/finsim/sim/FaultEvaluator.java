@@ -11,14 +11,17 @@ import java.util.concurrent.ConcurrentHashMap;
 public class FaultEvaluator {
 
   private static final Map<String, String> STAGE_ALIASES =
-      Map.of(
-          "DEBIT", "DEBIT",
-          "DEBIT_SOURCE", "DEBIT",
-          "CREDIT", "CREDIT",
-          "CREDIT_DESTINATION", "CREDIT",
-          "RESOLVE_CREDIT", "CREDIT",
-          "REVERSAL", "REVERSAL",
-          "RESOLVE_REVERSAL", "REVERSAL");
+      Map.ofEntries(
+          Map.entry("DEBIT", "DEBIT"),
+          Map.entry("DEBIT_SOURCE", "DEBIT"),
+          Map.entry("CREDIT", "CREDIT"),
+          Map.entry("CREDIT_DESTINATION", "CREDIT"),
+          Map.entry("RESOLVE_CREDIT", "CREDIT"),
+          Map.entry("COMPENSATE_UNFULFILLED", "CREDIT"),
+          Map.entry("REVERSAL", "REVERSAL"),
+          Map.entry("RESOLVE_REVERSAL", "REVERSAL"),
+          Map.entry("ATM_DISPENSE", "ATM_DISPENSE"),
+          Map.entry("QUERY_DISPENSE", "QUERY_DISPENSE"));
 
   private final Map<String, DeterministicRandom> prngs = new ConcurrentHashMap<>();
 

@@ -15,7 +15,8 @@ FinSim uses **PostgreSQL 17** exclusively across all environments. There is no H
   - `finsim-api/src/main/resources/db/migration/V5__add_transfer_trace_events.sql`: creates `transfer_trace_events` table to record chronological execution traces across lifecycle stages, state changes, participant outbound HTTP calls with request/response durations, and injected faults (closed #23 in #110).
   - `finsim-api/src/main/resources/db/migration/V6__add_fault_rule_stage_and_behavior.sql`: adds `stage` and `behavior` columns to `fault_rules` so stage-targeted rules and `RESPONSE_LOST_AFTER_PROCESSING` persist cleanly (closed #189 in #239).
   - `finsim-api/src/main/resources/db/migration/V7__add_trace_virtual_at.sql`: adds nullable `virtual_at` column (`TIMESTAMPTZ`) to `transfer_trace_events` for Two-Clocks trace persistence (closed #209 in #241).
-  - Version numbering is globally sequential (`V1`, `V2`, `V3`, `V4`, `V5`, `V6`, `V7`, ...) across all modules.
+  - `finsim-api/src/main/resources/db/migration/V8__add_atm_withdrawals_and_registry_expansion.sql`: expands registry `institution_type` (`ATM`) and `capability` (`CASH_DISPENSE`) constraints and creates `atm_withdrawals` table (#33 / ADR 0002).
+  - Version numbering is globally sequential (`V1`, `V2`, `V3`, `V4`, `V5`, `V6`, `V7`, `V8`, ...) across all modules.
 - **Common Audit and Concurrency Columns**: Every persistent entity table maintains:
   - `created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP`
   - `updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP`
@@ -49,7 +50,7 @@ The central aggregate root for payment transfers.
 | `reference` | `VARCHAR(140)` | Nullable | Client or payment reference |
 | `reason_code` | `VARCHAR(32)` | Nullable | Rejection reason code (e.g. `AM04`, `AC01`, `DUPL`) |
 | `emitted_by` | `VARCHAR(32)` | Nullable | Emitter of rejection (`SOURCE`, `DESTINATION`, `FINSIM`) |
-| `pending_action` | `VARCHAR(32)` | Nullable | Action required to resolve `UNKNOWN` state |
+| `pending_action` | `VARCHAR(32)` | Nullable | Action required to resolve `UNKNOWN` state (`NONE`, `RETRY_CREDIT`, `REVERSE_DEBIT`, `QUERY_DISPENSE`, `COMPENSATE_UNFULFILLED`) |
 | `needs_manual_review` | `BOOLEAN` | `NOT NULL DEFAULT FALSE` | Flag set if resolution / reversal fails and requires intervention |
 | `provenance` | `VARCHAR(32)` | `NOT NULL DEFAULT 'SYNTHETIC'` | Safety provenance indicator |
 | `version` | `BIGINT` | `NOT NULL DEFAULT 0` | Optimistic locking version |
@@ -109,9 +110,30 @@ Simulation rules injected dynamically to simulate real-world network anomalies.
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT CURRENT_TIMESTAMP` | Creation timestamp |
 | `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT CURRENT_TIMESTAMP` | Last updated timestamp |
 
+#### `atm_withdrawals` (`V8__add_atm_withdrawals_and_registry_expansion.sql`)
+1:1 companion state for ATM cash withdrawals backed by a `transfers` aggregate root (Issue #33, ADR 0002).
+
+| Column | Type | Constraints | Description |
+|---|---|---|---|
+| `transfer_id` | `VARCHAR(64)` | `PRIMARY KEY REFERENCES transfers(id) ON DELETE CASCADE` | Backing transfer ID (`tx-...`, `<= 60` chars) |
+| `terminal_id` | `VARCHAR(64)` | `NOT NULL` | ATM terminal institution slug (e.g. `atm-01`) |
+| `requested_amount` | `NUMERIC(22, 8)` | `NOT NULL` | Requested withdrawal amount |
+| `dispensed_amount` | `NUMERIC(22, 8)` | Nullable | Physically dispensed amount once confirmed |
+| `unfulfilled_amount` | `NUMERIC(22, 8)` | Nullable | Exact unfulfilled amount (`requested - dispensed`) |
+| `currency` | `VARCHAR(3)` | `NOT NULL` | ISO 4217 currency code |
+| `hardware_state` | `VARCHAR(32)` | `NOT NULL DEFAULT 'PENDING'` | `PENDING`, `NOT_ATTEMPTED`, `UNKNOWN`, `DIAGNOSTICS_PENDING`, `DISPENSED`, `PARTIALLY_DISPENSED`, or `NOT_DISPENSED` |
+| `reason_code` | `VARCHAR(32)` | Nullable | ATM hardware or conflicting outcome reason code |
+| `adjustment_transaction_id` | `VARCHAR(64)` | `NOT NULL` | Deterministic adjustment ID (`<transfer_id>-adj`) |
+| `adjustment_idempotency_key` | `VARCHAR(128)` | `NOT NULL` | Deterministic adjustment key (`finsim:adjustment:<transfer_id>:reversal`) |
+| `conflicting_event_detected` | `BOOLEAN` | `NOT NULL DEFAULT FALSE` | True if conflicting physical outcomes were observed |
+| `provenance` | `VARCHAR(32)` | `NOT NULL DEFAULT 'SYNTHETIC' CHECK (provenance = 'SYNTHETIC')` | Synthetic verification marker |
+| `version` | `BIGINT` | `NOT NULL DEFAULT 0` | Optimistic locking version |
+| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT CURRENT_TIMESTAMP` | Creation timestamp |
+| `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT CURRENT_TIMESTAMP` | Last updated timestamp |
+
 ---
 
-### Registry Domain (`V2__registry.sql`)
+### Registry Domain (`V2__registry.sql`, expanded in `V8__add_atm_withdrawals_and_registry_expansion.sql`)
 
 #### `registry_institutions`
 Institutions registered on the FinSim platform.
@@ -120,7 +142,7 @@ Institutions registered on the FinSim platform.
 |---|---|---|---|
 | `institution_id` | `TEXT` | `PRIMARY KEY CHECK (institution_id ~ '^[a-z0-9][a-z0-9-]{1,62}$')` | Human-readable institution slug |
 | `name` | `TEXT` | `NOT NULL` | Descriptive institution name |
-| `institution_type` | `TEXT` | `NOT NULL CHECK (institution_type IN ('BANK', 'MERCHANT', 'PAYMENT_GATEWAY', 'CUSTOM'))` | Role of institution |
+| `institution_type` | `TEXT` | `NOT NULL CHECK (institution_type IN ('BANK', 'MERCHANT', 'PAYMENT_GATEWAY', 'ATM', 'CUSTOM'))` | Role of institution |
 | `base_url` | `TEXT` | `NOT NULL` | HTTP base URL of participant contract API |
 | `status` | `TEXT` | `NOT NULL CHECK (status IN ('ACTIVE', 'SUSPENDED'))` | Institution operational state |
 | `provenance` | `TEXT` | `NOT NULL DEFAULT 'SYNTHETIC' CHECK (provenance = 'SYNTHETIC')` | Synthetic verification marker |
@@ -134,7 +156,7 @@ Normalized table of participant capabilities declared by registered institutions
 | Column | Type | Constraints | Description |
 |---|---|---|---|
 | `institution_id` | `TEXT` | `NOT NULL REFERENCES registry_institutions(institution_id) ON DELETE CASCADE` | Associated institution |
-| `capability` | `TEXT` | `NOT NULL CHECK (capability IN ('ACCOUNT_DEBIT', 'ACCOUNT_CREDIT', 'STATUS_QUERY'))` | Contract capability |
+| `capability` | `TEXT` | `NOT NULL CHECK (capability IN ('ACCOUNT_DEBIT', 'ACCOUNT_CREDIT', 'STATUS_QUERY', 'CASH_DISPENSE'))` | Contract capability |
 
 *Primary Key*: `(institution_id, capability)`.
 
@@ -202,7 +224,7 @@ public class TestcontainersConfiguration {
 }
 ```
 
-This dynamically spins up a fresh, isolated PostgreSQL 17 container, applies all Flyway migrations (`V1` through `V7`), runs the test suite, and cleanly tears down the container afterward.
+This dynamically spins up a fresh, isolated PostgreSQL 17 container, applies all Flyway migrations (`V1` through `V8`), runs the test suite, and cleanly tears down the container afterward.
 
 ### Running with Testcontainers Interactively
 You can run the full API application against an ephemeral Testcontainers database without Docker Compose:

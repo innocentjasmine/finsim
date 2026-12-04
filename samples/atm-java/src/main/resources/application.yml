@@ -1,0 +1,19 @@
+spring:
+  application:
+    name: sample-atm-java
+  jackson:
+    default-property-inclusion: non_null
+
+server:
+  port: ${SERVER_PORT:9005}
+
+atm:
+  terminal-id: atm-01
+  currencies: [USD]
+  cassettes:
+    "100": 10
+    "50": 20
+    "20": 50
+    "10": 50
+    "5": 20
+    "1": 50

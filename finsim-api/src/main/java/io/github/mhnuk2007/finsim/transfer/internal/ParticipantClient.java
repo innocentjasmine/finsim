@@ -1,5 +1,7 @@
 package io.github.mhnuk2007.finsim.transfer.internal;
 
+import io.github.mhnuk2007.finsim.core.AtmDispenseStatus;
+import io.github.mhnuk2007.finsim.core.DispenseConservation;
 import io.github.mhnuk2007.finsim.core.IpAddressSupport;
 import java.io.IOException;
 import java.net.HttpURLConnection;
@@ -135,6 +137,62 @@ public class ParticipantClient {
 
   public record ParticipantErrorPayload(String code, String message) {}
 
+  public enum AtmCallStatus {
+    COMPLETED,
+    DIAGNOSTICS_PENDING,
+    REJECTED,
+    INVALID_PAYLOAD,
+    TIMED_OUT
+  }
+
+  public record AtmDispenseRequestPayload(
+      String transactionId,
+      String terminalId,
+      MoneyPayload money,
+      String reference,
+      String provenance) {}
+
+  public record AtmDispenseResponsePayload(
+      String eventType,
+      String terminalId,
+      String transactionId,
+      String currency,
+      String requestedAmount,
+      String dispensedAmount,
+      String unfulfilledAmount,
+      String status,
+      String reasonCode,
+      String provenance) {}
+
+  public record AtmCallOutcome(
+      AtmCallStatus status,
+      AtmDispenseResponsePayload response,
+      String reasonCode,
+      String errorMessage) {
+
+    public static AtmCallOutcome completed(AtmDispenseResponsePayload response) {
+      return new AtmCallOutcome(AtmCallStatus.COMPLETED, response, response.reasonCode(), null);
+    }
+
+    public static AtmCallOutcome diagnosticsPending(AtmDispenseResponsePayload response) {
+      return new AtmCallOutcome(
+          AtmCallStatus.DIAGNOSTICS_PENDING, response, response.reasonCode(), null);
+    }
+
+    public static AtmCallOutcome rejected(String reasonCode, String message) {
+      return new AtmCallOutcome(AtmCallStatus.REJECTED, null, reasonCode, message);
+    }
+
+    public static AtmCallOutcome invalidPayload(String message) {
+      return new AtmCallOutcome(
+          AtmCallStatus.INVALID_PAYLOAD, null, "ATM_CONFLICTING_OUTCOME", message);
+    }
+
+    public static AtmCallOutcome timedOut(String message) {
+      return new AtmCallOutcome(AtmCallStatus.TIMED_OUT, null, null, message);
+    }
+  }
+
   /**
    * Dispatches a payment leg (DEBIT or CREDIT) to a participant bank.
    *
@@ -230,6 +288,95 @@ public class ParticipantClient {
       }
       throw ex;
     }
+  }
+
+  /** Issues an idempotent physical cash dispense command to an ATM participant. */
+  public AtmCallOutcome dispenseCash(
+      String baseUrl, String idempotencyKey, AtmDispenseRequestPayload request) {
+    String url = normalizeUrl(baseUrl) + "/finsim/v1/atm/dispenses";
+    try {
+      validateTargetSafety(url);
+      AtmDispenseResponsePayload response =
+          restClient
+              .post()
+              .uri(url)
+              .header("Idempotency-Key", idempotencyKey)
+              .contentType(MediaType.APPLICATION_JSON)
+              .body(request)
+              .retrieve()
+              .onStatus(HttpStatusCode::is3xxRedirection, ParticipantClient::rejectRedirect)
+              .body(AtmDispenseResponsePayload.class);
+
+      return validateAtmResponse(response);
+    } catch (SecurityException ex) {
+      return AtmCallOutcome.rejected("ROUTING_ERROR", ex.getMessage());
+    } catch (ResourceAccessException ex) {
+      return AtmCallOutcome.timedOut(ex.getMessage());
+    } catch (RestClientResponseException ex) {
+      int statusCode = ex.getStatusCode().value();
+      if (statusCode == 422 || statusCode == 400 || statusCode == 409) {
+        try {
+          ParticipantErrorPayload error = ex.getResponseBodyAs(ParticipantErrorPayload.class);
+          String code = error != null && error.code() != null ? error.code() : "ATM_HARDWARE_FAULT";
+          String message = error != null ? error.message() : ex.getMessage();
+          return AtmCallOutcome.rejected(code, message);
+        } catch (Exception ignored) {
+          return AtmCallOutcome.rejected("ATM_HARDWARE_FAULT", ex.getResponseBodyAsString());
+        }
+      }
+      return AtmCallOutcome.timedOut("HTTP " + ex.getStatusCode().value() + ": " + ex.getMessage());
+    } catch (Exception ex) {
+      return AtmCallOutcome.timedOut(ex.getMessage());
+    }
+  }
+
+  /** Queries an ATM participant for authoritative physical dispense status during resolution. */
+  public Optional<AtmDispenseResponsePayload> queryAtmDispenseStatus(
+      String baseUrl, String transactionId) {
+    String url = normalizeUrl(baseUrl) + "/finsim/v1/atm/dispenses/" + transactionId;
+    try {
+      validateTargetSafety(url);
+      AtmDispenseResponsePayload response =
+          restClient
+              .get()
+              .uri(url)
+              .retrieve()
+              .onStatus(HttpStatusCode::is3xxRedirection, ParticipantClient::rejectRedirect)
+              .body(AtmDispenseResponsePayload.class);
+      return Optional.ofNullable(response);
+    } catch (RestClientResponseException ex) {
+      if (ex.getStatusCode().value() == 404) {
+        return Optional.empty();
+      }
+      throw ex;
+    }
+  }
+
+  private static AtmCallOutcome validateAtmResponse(AtmDispenseResponsePayload response) {
+    if (response == null || response.status() == null || response.status().isBlank()) {
+      return AtmCallOutcome.timedOut("ATM participant returned empty or missing dispense response");
+    }
+    AtmDispenseStatus parsedStatus;
+    try {
+      parsedStatus = AtmDispenseStatus.valueOf(response.status().trim().toUpperCase());
+    } catch (IllegalArgumentException ex) {
+      return AtmCallOutcome.invalidPayload(
+          "Unrecognized ATM dispense status (participants must never emit UNKNOWN): "
+              + response.status());
+    }
+    try {
+      DispenseConservation.parse(
+          response.requestedAmount(),
+          response.dispensedAmount(),
+          response.unfulfilledAmount(),
+          response.currency(),
+          parsedStatus);
+    } catch (IllegalArgumentException ex) {
+      return AtmCallOutcome.invalidPayload(ex.getMessage());
+    }
+    return parsedStatus == AtmDispenseStatus.DIAGNOSTICS_PENDING
+        ? AtmCallOutcome.diagnosticsPending(response)
+        : AtmCallOutcome.completed(response);
   }
 
   /**

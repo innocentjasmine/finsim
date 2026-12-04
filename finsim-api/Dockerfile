@@ -12,6 +12,7 @@ COPY finsim-sim finsim-sim
 COPY finsim-api finsim-api
 COPY finsim-cli finsim-cli
 COPY samples/bank-java samples/bank-java
+COPY samples/atm-java samples/atm-java
 
 # Ensure executable permissions and Unix line endings for gradlew
 RUN sed -i 's/\r$//' gradlew && chmod +x gradlew
