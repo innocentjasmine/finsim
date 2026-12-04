@@ -1,6 +1,6 @@
 # ADR 0002: ATM participant contract and partial-dispense reconciliation
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-11-27
 - **Deciders:** @mhnuk2007, @innocentjasmine
 - **Comment period ends:** 2026-12-04
@@ -22,7 +22,7 @@ Reversing the full `$200.00` on an ambiguous timeout or partial jam destroys `$8
 Three constraints from the current codebase (`main`) shape this design:
 
 - **Participant `MS03` reversal rule:** Existing `/finsim/v1/*` participants ([`contract/conformance/README.md`](../../contract/conformance/README.md) and `samples/bank-{java,python,node,go}`) enforce `original.amount().compareTo(amount) == 0` when `POST /finsim/v1/payments` carries `reversalOf`, rejecting smaller amounts with `422 MS03`.
-- **Registry schema & OpenAPI drift:** [`V2__registry.sql`](../../finsim-registry/src/main/resources/db/migration/V2__registry.sql) enforces unnamed inline `CHECK` constraints restricting `institution_type` to `('BANK', 'MERCHANT', 'PAYMENT_GATEWAY', 'CUSTOM')` and `capability` to `('ACCOUNT_DEBIT', 'ACCOUNT_CREDIT', 'STATUS_QUERY')`. In [`contract/finsim-v1.openapi.yaml`](../../contract/finsim-v1.openapi.yaml), `Capabilities` (L471–474) and `ParticipantDirectoryEntry` (L740–744) duplicate these enums inline instead of using `$ref`.
+- **Registry schema & OpenAPI drift:** [`V2__registry.sql`](../../finsim-registry/src/main/resources/db/migration/V2__registry.sql) enforces unnamed inline `CHECK` constraints restricting `institution_type` to `('BANK', 'MERCHANT', 'PAYMENT_GATEWAY', 'CUSTOM')` and `capability` to `('ACCOUNT_DEBIT', 'ACCOUNT_CREDIT', 'STATUS_QUERY')`. In [`contract/finsim-v1.openapi.yaml`](../../contract/finsim-v1.openapi.yaml), `Capabilities` (L507–510) and `ParticipantDirectoryEntry` (L797–801) duplicate these enums inline instead of using `$ref`.
 - **Trace foreign key constraint:** `transfer_trace_events.transfer_id` enforces `REFERENCES transfers(id) ON DELETE CASCADE` (`V5__add_transfer_trace_events.sql`), and [`docs/roadmap.md`](../roadmap.md) §5.3 prohibits adding a `FAILED` transfer state.
 
 ## Decision
@@ -37,8 +37,8 @@ Three constraints from the current codebase (`main`) shape this design:
 
 - Add `ATM` to `InstitutionType` and `CASH_DISPENSE` to `Capability` (preserving the 4-endpoint `/finsim/v1/*` mandatory core for banks; only `ATM` / `CASH_DISPENSE` participants implement `/finsim/v1/atm/*`).
 - ATM institutions supporting `/resolve` reconciliation **must declare both `CASH_DISPENSE` and `STATUS_QUERY`** capabilities; FinSim enforces this via `Registry.requireRoutable(...)` at withdrawal initiation, while `POST /api/v1/networks/{networkId}/transfers` continues requiring `ACCOUNT_DEBIT` / `ACCOUNT_CREDIT`.
-- Refactor inline `institutionType` and `capabilities` enum definitions in `contract/finsim-v1.openapi.yaml` (`Capabilities` L471–474 and `ParticipantDirectoryEntry` L740–744) to `$ref` `#/components/schemas/InstitutionType` and `#/components/schemas/Capability`.
-- In a sequential Flyway migration (`V6+`, coordinating with `#170`/`#171`), safely drop Postgres's unnamed inline constraints (`registry_institutions_institution_type_check` and `registry_institution_capabilities_capability_check` via `DROP CONSTRAINT IF EXISTS` / `pg_constraint` lookup) before re-adding updated `CHECK` constraints.
+- Refactor inline `institutionType` and `capabilities` enum definitions in `contract/finsim-v1.openapi.yaml` (`Capabilities` L507–510 and `ParticipantDirectoryEntry` L797–801) to `$ref` `#/components/schemas/InstitutionType` and `#/components/schemas/Capability`.
+- In a sequential Flyway migration (`V8+`, coordinating with `#170`/`#171`), safely drop Postgres's unnamed inline constraints (`registry_institutions_institution_type_check` and `registry_institution_capabilities_capability_check` via `DROP CONSTRAINT IF EXISTS` / `pg_constraint` lookup) before re-adding updated `CHECK` constraints.
 
 ### 3. Platform entry point and capability-gated ATM contract (`/finsim/v1/atm/*`)
 
@@ -134,7 +134,7 @@ To satisfy `transfer_trace_events.transfer_id REFERENCES transfers(id) ON DELETE
 ## Consequences
 
 - **Easier:** Existing 4-endpoint `/finsim/v1/*` banks participate as ATM issuing banks with zero changes; traces, `/resolve`, SSRF checks, and Cockpit trace waterfalls work out-of-the-box.
-- **Harder:** Introduces a `V6+` Flyway migration touching `registry_institutions` and `registry_institution_capabilities` plus `atm_withdrawals`, two new `PendingAction` enum values, dedicated ATM `ReasonCode` constants, and a new `CASH_DISPENSE` contract surface under `/finsim/v1/atm/*`.
+- **Harder:** Introduces a `V8+` Flyway migration touching `registry_institutions` and `registry_institution_capabilities` plus `atm_withdrawals`, two new `PendingAction` enum values, dedicated ATM `ReasonCode` constants, and a new `CASH_DISPENSE` contract surface under `/finsim/v1/atm/*`.
 - **Migration & governance:** Implementation updates `contract/finsim-v1.openapi.yaml` (consolidating inline `$ref`s), `InstitutionType`, `Capability`, `PendingAction`, `ReasonCode`, `POST /api/v1/networks/{networkId}/atm/withdrawals`, `finsim-sim`, `finsim-api`, `samples/`, and both Compose files after this ADR's 7-day comment period.
 - **Locked rules touched:** Enforces Locked Rule #1 (adapter-only isolation, separate cassette state), #2 (capability routing via `CASH_DISPENSE`), #3 (deterministic compensation keys), and #4 (`UNKNOWN` reconciliation before resolution).
 
