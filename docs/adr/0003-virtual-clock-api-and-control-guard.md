@@ -1,6 +1,6 @@
 # ADR 0003: Virtual Clock HTTP API and Shared Simulation Control Guard
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-11-28
 - **Deciders:** @mhnuk2007, @innocentjasmine
 - **Comment period ends:** 2026-12-05
