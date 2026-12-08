@@ -1,30 +1,38 @@
 import type { Metadata } from "next";
 import { SiteFooter } from "@/components/SiteFooter";
 import { SiteHeader } from "@/components/SiteHeader";
-import { SITE_SUBTITLE, SITE_TAGLINE, SITE_URL } from "@/lib/site-config";
+import { OG_IMAGE } from "@/lib/metadata";
+import { SITE_SUBTITLE, SITE_URL } from "@/lib/site-config";
 import "./globals.css";
+
+const DEFAULT_TITLE = "FinSim — Open-Source Financial Network Simulator";
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: {
-    default: `FinSim: ${SITE_TAGLINE}`,
+    default: DEFAULT_TITLE,
     template: "%s | FinSim",
   },
   description: SITE_SUBTITLE,
+  icons: {
+    icon: [
+      { url: "/favicon.ico", sizes: "16x16 32x32" },
+      { url: "/icon.svg", type: "image/svg+xml" },
+    ],
+    apple: [{ url: "/apple-icon.png", sizes: "180x180", type: "image/png" }],
+  },
   openGraph: {
     type: "website",
-    url: SITE_URL,
     siteName: "FinSim",
-    title: `FinSim: ${SITE_TAGLINE}`,
+    title: DEFAULT_TITLE,
     description: SITE_SUBTITLE,
+    images: [OG_IMAGE],
   },
   twitter: {
     card: "summary_large_image",
-    title: `FinSim: ${SITE_TAGLINE}`,
+    title: DEFAULT_TITLE,
     description: SITE_SUBTITLE,
-  },
-  alternates: {
-    canonical: "/",
+    images: [OG_IMAGE.url],
   },
 };
 

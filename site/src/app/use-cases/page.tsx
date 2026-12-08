@@ -1,12 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { createPageMetadata } from "@/lib/metadata";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = createPageMetadata({
   title: "Use Cases",
   description:
-    "How payment engineers, QA teams, and platform architects use FinSim to test idempotency, timeouts, and multi-language participant contracts.",
-  alternates: { canonical: "/use-cases" },
-};
+    "How payment engineers and QA teams test idempotency, UNKNOWN timeout reconciliation, chaos CI suites, and multi-language participants over finsim/v1.",
+  path: "/use-cases",
+});
 
 const USE_CASES = [
   {

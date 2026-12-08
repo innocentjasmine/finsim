@@ -1,14 +1,15 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { CopyCode } from "@/components/CopyCode";
+import { createPageMetadata } from "@/lib/metadata";
 import { COCKPIT_HREF, IS_EXTERNAL_COCKPIT, REPO_BLOB } from "@/lib/site-config";
 
-export const metadata: Metadata = {
-  title: "Quickstart",
+export const metadata: Metadata = createPageMetadata({
+  title: "Quickstart Guide",
   description:
-    "Launch the FinSim Simulation Cockpit in Demo Mode or boot the local Docker Compose sandbox in under five minutes.",
-  alternates: { canonical: "/quickstart" },
-};
+    "Launch the FinSim Simulation Cockpit in zero-backend Demo Mode or boot PostgreSQL 17, FinSim API, and sample banks with Docker Compose in five minutes.",
+  path: "/quickstart",
+});
 
 export default function QuickstartPage() {
   return (

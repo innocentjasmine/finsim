@@ -1,13 +1,14 @@
 import type { Metadata } from "next";
 import { CopyCode } from "@/components/CopyCode";
+import { createPageMetadata } from "@/lib/metadata";
 import { REPO_BLOB, REPO_ISSUES } from "@/lib/site-config";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = createPageMetadata({
   title: "Contributing",
   description:
-    "How to contribute to FinSim: DCO sign-off, local verification scripts, governance links, and good first issues.",
-  alternates: { canonical: "/contributing" },
-};
+    "Contribute to Apache 2.0 FinSim: DCO commit sign-off, Spotless/Gradle/Vitest verification scripts, ADR governance, and mentored good first issues.",
+  path: "/contributing",
+});
 
 export default function ContributingPage() {
   return (

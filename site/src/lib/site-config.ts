@@ -4,12 +4,13 @@ export const REPO_ISSUES = `${REPO_URL}/issues`;
 export const REPO_PULLS = `${REPO_URL}/pull`;
 
 export const SITE_URL =
-  process.env.NEXT_PUBLIC_SITE_URL?.replace(/\/$/, "") || "https://finsim.dev";
+  process.env.NEXT_PUBLIC_SITE_URL?.trim().replace(/\/+$/, "") ||
+  "https://finsim.mhnuk2007.tech";
 
-const RAW_COCKPIT_URL = process.env.NEXT_PUBLIC_COCKPIT_URL?.trim().replace(/\/$/, "") || "";
+const RAW_COCKPIT_URL = process.env.NEXT_PUBLIC_COCKPIT_URL?.trim() || "";
 
-export const COCKPIT_URL = RAW_COCKPIT_URL || "http://localhost:3000";
-export const COCKPIT_HREF = RAW_COCKPIT_URL || "/quickstart";
+export const COCKPIT_URL = RAW_COCKPIT_URL || "http://localhost:3000/";
+export const COCKPIT_HREF = RAW_COCKPIT_URL || "/quickstart/";
 export const IS_EXTERNAL_COCKPIT = Boolean(RAW_COCKPIT_URL);
 
 export const SITE_TAGLINE = "Break payment networks before real money moves.";

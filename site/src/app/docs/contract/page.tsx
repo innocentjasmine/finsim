@@ -1,14 +1,16 @@
 import type { Metadata } from "next";
 import { CopyCode } from "@/components/CopyCode";
 import { DocsShell } from "@/components/DocsShell";
+import { createPageMetadata } from "@/lib/metadata";
 import { REPO_BLOB } from "@/lib/site-config";
 
-export const metadata: Metadata = {
-  title: "finsim/v1 Contract",
+export const metadata: Metadata = createPageMetadata({
+  title: "finsim/v1 Participant Contract",
   description:
-    "Reference guide for the four finsim/v1 participant endpoints, Idempotency-Key semantics, exact decimal money, and finsim verify.",
-  alternates: { canonical: "/docs/contract" },
-};
+    "Normative HTTP/JSON guide for the four finsim/v1 participant endpoints, Idempotency-Key enforcement, decimal money format, and finsim verify conformance.",
+  path: "/docs/contract",
+  type: "article",
+});
 
 export default function ContractDocsPage() {
   return (

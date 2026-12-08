@@ -1,9 +1,19 @@
+import type { Metadata } from "next";
 import {
   CockpitShowcase,
   ConformanceBench,
   FlightRecorderWalkthrough,
   HeroFlightDeck,
 } from "@/components/HomeInteractive";
+import { createPageMetadata } from "@/lib/metadata";
+
+export const metadata: Metadata = createPageMetadata({
+  title: "FinSim — Open-Source Financial Network Simulator",
+  description:
+    "Open-source synthetic financial network simulator for testing distributed payment failures, idempotency, fault injection, and UNKNOWN reconciliation.",
+  path: "/",
+  isHome: true,
+});
 
 export default function HomePage() {
   return (

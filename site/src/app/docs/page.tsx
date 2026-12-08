@@ -1,14 +1,15 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { DocsShell } from "@/components/DocsShell";
+import { createPageMetadata } from "@/lib/metadata";
 import { DOCS_NAV, REPO_BLOB } from "@/lib/site-config";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = createPageMetadata({
   title: "Documentation",
   description:
-    "Technical documentation for FinSim architecture, the finsim/v1 participant contract, ADR 0001 UNKNOWN reconciliation, and fault injection.",
-  alternates: { canonical: "/docs" },
-};
+    "Technical documentation for FinSim architecture, the finsim/v1 participant contract, ADR 0001 UNKNOWN reconciliation, fault injection, and scenario replay.",
+  path: "/docs",
+});
 
 export default function DocsHubPage() {
   return (

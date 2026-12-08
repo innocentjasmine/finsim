@@ -1,13 +1,15 @@
 import type { Metadata } from "next";
 import { CopyCode } from "@/components/CopyCode";
 import { DocsShell } from "@/components/DocsShell";
+import { createPageMetadata } from "@/lib/metadata";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = createPageMetadata({
   title: "Fault Injection & Scenario Replay",
   description:
-    "Configure DELAY, TIMEOUT, DUPLICATE_DELIVERY, and RESPONSE_LOST_AFTER_PROCESSING rules with seeded PRNG and declarative finsim/scenario/v1 replay.",
-  alternates: { canonical: "/docs/fault-injection" },
-};
+    "Configure DELAY, TIMEOUT, DUPLICATE_DELIVERY, and RESPONSE_LOST_AFTER_PROCESSING fault rules with seeded PRNG and deterministic finsim/scenario/v1 replay.",
+  path: "/docs/fault-injection",
+  type: "article",
+});
 
 export default function FaultInjectionDocsPage() {
   return (

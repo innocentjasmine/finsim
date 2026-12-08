@@ -1,13 +1,14 @@
 import type { Metadata } from "next";
 import { CopyCode } from "@/components/CopyCode";
+import { createPageMetadata } from "@/lib/metadata";
 import { REPO_BLOB } from "@/lib/site-config";
 
-export const metadata: Metadata = {
-  title: "Academic & Research",
+export const metadata: Metadata = createPageMetadata({
+  title: "Academic & Research Labs",
   description:
-    "Learn distributed financial systems by breaking them safely: university lab exercises, reproducible Scenario DSL experiments, and CITATION.cff.",
-  alternates: { canonical: "/academia" },
-};
+    "Teach distributed financial systems safely with reproducible Scenario DSL chaos labs, multi-language participant assignments, and CITATION.cff metadata.",
+  path: "/academia",
+});
 
 const BIBTEX = `@software{lal_finsim_2026,
   author       = {Lal, Mohan},

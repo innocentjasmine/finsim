@@ -1,12 +1,14 @@
 import type { Metadata } from "next";
 import { DocsShell } from "@/components/DocsShell";
+import { createPageMetadata } from "@/lib/metadata";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = createPageMetadata({
   title: "UNKNOWN Reconciliation (ADR 0001)",
   description:
-    "Why a timeout does not mean a payment failed: ADR 0001 forward recovery, 409 RECONCILIATION_REQUIRED, and the resolution decision table.",
-  alternates: { canonical: "/docs/unknown-reconciliation" },
-};
+    "Why a payment timeout does not mean a payment failed: ADR 0001 forward recovery, 409 RECONCILIATION_REQUIRED guards, and the resolution decision table.",
+  path: "/docs/unknown-reconciliation",
+  type: "article",
+});
 
 export default function UnknownReconciliationPage() {
   return (

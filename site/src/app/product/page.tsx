@@ -1,13 +1,14 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { createPageMetadata } from "@/lib/metadata";
 import { COCKPIT_HREF, IS_EXTERNAL_COCKPIT } from "@/lib/site-config";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = createPageMetadata({
   title: "Product Overview",
   description:
-    "How FinSim connects independent financial participants, orchestrates interbank transfers, injects faults, and reconciles UNKNOWN outcomes.",
-  alternates: { canonical: "/product" },
-};
+    "Connect independent bank services over finsim/v1, inject deterministic network faults, and reconcile UNKNOWN payment outcomes without moving real money.",
+  path: "/product",
+});
 
 export default function ProductPage() {
   return (

@@ -1,12 +1,13 @@
 import type { Metadata } from "next";
+import { createPageMetadata } from "@/lib/metadata";
 import { REPO_BLOB, REPO_URL } from "@/lib/site-config";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = createPageMetadata({
   title: "About FinSim",
   description:
-    "FinSim mission, strict synthetic boundary (provenance: SYNTHETIC), and Apache 2.0 open-source foundation.",
-  alternates: { canonical: "/about" },
-};
+    "FinSim mission, pre-alpha open-source governance under Apache 2.0, and our strict synthetic boundary where every simulated entity is labeled SYNTHETIC.",
+  path: "/about",
+});
 
 export default function AboutPage() {
   return (

@@ -1,12 +1,13 @@
 import type { Metadata } from "next";
+import { createPageMetadata } from "@/lib/metadata";
 import { REPO_BLOB, REPO_ISSUES, REPO_PULLS } from "@/lib/site-config";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = createPageMetadata({
   title: "Roadmap",
   description:
-    "Clear separation between shipped Milestone 1 capabilities, active Milestone 2 design work, and planned future milestones in FinSim.",
-  alternates: { canonical: "/roadmap" },
-};
+    "Transparent breakdown of shipped Milestone 1 features, active Milestone 2 design and ledger work, and planned Milestone 3 capabilities across FinSim.",
+  path: "/roadmap",
+});
 
 const AVAILABLE_M1 = [
   "Versioned finsim/v1 HTTP/JSON participant contract (contract/finsim-v1.openapi.yaml)",

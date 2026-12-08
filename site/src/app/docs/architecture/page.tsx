@@ -1,12 +1,14 @@
 import type { Metadata } from "next";
 import { DocsShell } from "@/components/DocsShell";
+import { createPageMetadata } from "@/lib/metadata";
 
-export const metadata: Metadata = {
-  title: "Architecture",
+export const metadata: Metadata = createPageMetadata({
+  title: "System Architecture",
   description:
-    "Spring Modulith boundaries, PostgreSQL 17 persistence, participant isolation, and Docker Compose topology in FinSim.",
-  alternates: { canonical: "/docs/architecture" },
-};
+    "Spring Modulith boundaries, ArchUnit rules, PostgreSQL 17 migrations, isolated participant HTTP boundaries, and Docker Compose topology in FinSim.",
+  path: "/docs/architecture",
+  type: "article",
+});
 
 export default function ArchitectureDocsPage() {
   return (
