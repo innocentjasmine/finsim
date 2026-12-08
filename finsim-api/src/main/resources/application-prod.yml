@@ -8,11 +8,15 @@ spring:
     password: ${SPRING_DATASOURCE_PASSWORD}
 
 finsim:
+  platform:
+    # Hosted deployments guard mutating admin routes by default (#177). Operators can still call
+    # them with "Authorization: Bearer $FINSIM_ADMIN_TOKEN".
+    admin-enabled: ${FINSIM_PLATFORM_ADMIN_ENABLED:false}
+    fault-injection-enabled: ${FINSIM_PLATFORM_FAULT_INJECTION_ENABLED:false}
+    admin-token: ${FINSIM_ADMIN_TOKEN:}
   registry:
     allow-private-addresses: ${FINSIM_REGISTRY_ALLOW_PRIVATE_ADDRESSES:false}
     seed:
       enabled: ${FINSIM_SEED_ENABLED:true}
   simulation:
     control-enabled: ${FINSIM_SIMULATION_CONTROL_ENABLED:false}
-  platform:
-    admin-enabled: ${FINSIM_PLATFORM_ADMIN_ENABLED:false}

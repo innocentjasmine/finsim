@@ -44,7 +44,10 @@ public enum ApiErrorCode {
       "INSTITUTION_SUSPENDED", "The institution is suspended and cannot process transactions"),
   SIMULATION_CONTROL_DISABLED(
       "SIMULATION_CONTROL_DISABLED",
-      "Simulation-control mutation endpoint is disabled in this environment");
+      "Simulation-control mutation endpoint is disabled in this environment"),
+  ADMIN_DISABLED(
+      "ADMIN_DISABLED",
+      "Administrative endpoints are disabled on this deployment and no valid admin token was sent");
 
   private static final Map<String, ApiErrorCode> BY_CODE =
       Collections.unmodifiableMap(

@@ -118,6 +118,40 @@ class OpenApiDocumentationTests {
   }
 
   @Test
+  void documentsAdminGuardOnMutatingAdministrativeRoutes() throws Exception {
+    HttpResponse<String> response = get("/v3/api-docs");
+    assertThat(response.statusCode()).isEqualTo(200);
+    String body = response.body();
+
+    assertThat(JsonPath.<String>read(body, "$.components.securitySchemes.adminBearer.type"))
+        .isEqualTo("http");
+    assertThat(JsonPath.<String>read(body, "$.components.securitySchemes.adminBearer.scheme"))
+        .isEqualTo("bearer");
+    assertThat(JsonPath.<Object>read(body, "$.components.schemas.Error")).isNotNull();
+    for (String operation :
+        new String[] {
+          "$.paths['/api/v1/networks'].post",
+          "$.paths['/api/v1/institutions'].post",
+          "$.paths['/api/v1/institutions/{id}'].patch",
+          "$.paths['/api/v1/networks/{networkId}/members'].post",
+          "$.paths['/api/v1/networks/{networkId}/members/{institutionId}'].delete",
+          "$.paths['/api/v1/faults'].post",
+          "$.paths['/api/v1/faults'].delete",
+          "$.paths['/api/v1/faults/{faultId}'].delete"
+        }) {
+      Map<String, Object> responses = JsonPath.read(body, operation + ".responses");
+      assertThat(responses).as(operation).containsKey("403");
+      java.util.List<Map<String, Object>> security = JsonPath.read(body, operation + ".security");
+      assertThat(security).as(operation).anySatisfy(req -> assertThat(req).isEmpty());
+      assertThat(security)
+          .as(operation)
+          .anySatisfy(req -> assertThat(req).containsKey("adminBearer"));
+    }
+    Map<String, Object> listNetworks = JsonPath.read(body, "$.paths['/api/v1/networks'].get");
+    assertThat(listNetworks).doesNotContainKey("security");
+  }
+
+  @Test
   void redirectsSwaggerUiToInteractivePage() throws Exception {
     HttpResponse<String> response = get("/swagger-ui.html");
 

@@ -31,10 +31,13 @@ Internet ─────────► │  [ Ports 80 & 443: Caddy Reverse Pro
 - **No Direct Database Exposure:** PostgreSQL runs strictly on an internal Docker bridge network (`finsim-net`). Port 5432 is **never** published to the VM host or public internet.
 - **SSRF & Metadata Defense:** The `prod` profile sets `allow-private-addresses: false` (blocking RFC 1918, loopback, CGNAT `100.64.0.0/10`, and IPv6 ULA `fc00::/7`) while explicitly allowing only Docker bridge service names (`FINSIM_REGISTRY_INTERNAL_HOSTS=bank-a,bank-b,atm-01`), and unconditionally rejects link-local metadata addresses (`169.254.169.254`, `fe80::/10`), preventing any external user from probing OCI instance metadata or internal networks.
 - **CORS Restricted:** Cross-Origin Resource Sharing is controlled via `FINSIM_CORS_ALLOWED_ORIGINS` to allow your same-origin HTTPS domain (for example, `https://<your-domain>`) and any approved external dashboards (e.g. a Vercel deployment or local dev server).
+- **Admin & Simulation-Control Guards ([#173](https://github.com/mhnuk2007/finsim/issues/173), [#177](https://github.com/mhnuk2007/finsim/issues/177)):** The `prod` profile disables registry mutations (`POST /api/v1/networks`, `POST /api/v1/institutions`, `PATCH /api/v1/institutions/{id}`, `POST /api/v1/networks/{networkId}/members`, `DELETE /api/v1/networks/{networkId}/members/{institutionId}`) and fault-rule changes (`POST /api/v1/faults`, `DELETE /api/v1/faults`, `DELETE /api/v1/faults/{faultId}`), returning `403 ADMIN_DISABLED` to anonymous callers unless `Authorization: Bearer $FINSIM_ADMIN_TOKEN` is sent; `FINSIM_SIMULATION_CONTROL_ENABLED=false` also disables `POST /api/v1/clock/advance` (`403 SIMULATION_CONTROL_DISABLED`). Read-only `GET` routes stay open so the Cockpit topology, directory, and clock views keep working.
 - **Automated TLS:** Caddy terminates TLS and negotiates certificates automatically via Let's Encrypt / ZeroSSL with zero manual renewal needed (`ACME_EMAIL` in `.env` sets the global Caddy `email` directive automatically).
 
 > [!WARNING]
-> **Public exposure boundary:** Per [SECURITY.md](../SECURITY.md), FinSim's `/api/v1/*` endpoints currently have no authentication. While `allow-private-addresses: false` blocks SSRF into private networks and cloud metadata, `FINSIM_SIMULATION_CONTROL_ENABLED=false` ([#173](https://github.com/mhnuk2007/finsim/issues/173)/[#256](https://github.com/mhnuk2007/finsim/pull/256)) disables virtual-clock/simulation-control mutations, and `FINSIM_PLATFORM_ADMIN_ENABLED=false` ([#194](https://github.com/mhnuk2007/finsim/issues/194)/[#271](https://github.com/mhnuk2007/finsim/pull/271)) disables registry mutations (`403 ADMIN_DISABLED`) by default in `prod`, any visitor who can reach Caddy's `/api/*` routes on a public IP can still inject faults or execute synthetic transfers on the shared sandbox. Until [#177](https://github.com/mhnuk2007/finsim/issues/177) lands full `prod` mutating-endpoint hardening (including fault-rule guards and optional operator bearer-token auth), restrict public demos to isolated sandboxes or firewall/IP-allowlist port 80/443 to trusted operators.
+> **Public exposure boundary:** Per [SECURITY.md](../SECURITY.md), FinSim has no user accounts or RBAC. The `prod` guards close registry mutations (`FINSIM_PLATFORM_ADMIN_ENABLED=false`), fault-rule mutations (`FINSIM_PLATFORM_FAULT_INJECTION_ENABLED=false`), and virtual-clock advances (`FINSIM_SIMULATION_CONTROL_ENABLED=false`) to anonymous visitors, while synthetic transfer routes (`POST /api/v1/networks/{networkId}/transfers`, `POST /api/v1/transfers/{transactionId}/resolve`, and the ATM withdrawal routes) remain open so the hosted Cockpit stays usable, and each call writes to the shared Postgres database. Hosted-demo transfer limits are tracked as a [#177](https://github.com/mhnuk2007/finsim/issues/177) follow-up. Until then, treat a public instance as a disposable shared sandbox, or firewall/IP-allowlist ports 80/443 to trusted operators.
+>
+> If you set `FINSIM_PLATFORM_FAULT_INJECTION_ENABLED=true` to keep the Cockpit fault controls interactive, any visitor can inject, clear, or delete `DELAY`, `TIMEOUT`, or `DUPLICATE_DELIVERY` faults against `bank-a`, `bank-b`, and `atm-01`. Only do this on an instance where that is acceptable.
 
 ---
 
@@ -156,10 +159,16 @@ docker compose version
    FINSIM_REGISTRY_ALLOW_PRIVATE_ADDRESSES=false
    FINSIM_REGISTRY_INTERNAL_HOSTS=bank-a,bank-b,atm-01
 
-   # Production mutation guards (keep false on public instances)
+   # Simulation control & admin guards (#173, #177). Keep false on a public instance.
    FINSIM_SIMULATION_CONTROL_ENABLED=false
    FINSIM_PLATFORM_ADMIN_ENABLED=false
+   FINSIM_PLATFORM_FAULT_INJECTION_ENABLED=false
+   # Optional operator token for guarded admin routes (at least 32 characters):
+   #   openssl rand -hex 32
+   FINSIM_ADMIN_TOKEN=paste_the_generated_token_here
    ```
+
+   Leave `FINSIM_ADMIN_TOKEN` empty if you never need to change the registry or fault rules on the live instance. Keep the token out of shell history and version control; FinSim never logs it.
 
 > [!TIP]
 > **Swap Space & Builds for Micro Instances (`VM.Standard.E2.1.Micro`):**
@@ -234,7 +243,26 @@ Verify the deployment from your local machine:
    access-control-allow-methods: GET,POST,PUT,DELETE,PATCH,OPTIONS
    ```
 
-4. **Verify Database Isolation:**
+4. **Admin Guard:**
+   Anonymous mutating calls must be rejected, while reads stay open:
+   ```bash
+   curl -i -X POST https://<your-domain>/api/v1/networks \
+     -H "Content-Type: application/json" \
+     -d '{"id":"guard-check","name":"Guard check","currencies":["USD"]}'
+   # HTTP/2 403  {"code":"ADMIN_DISABLED", ...}
+
+   curl -i https://<your-domain>/api/v1/networks
+   # HTTP/2 200
+   ```
+   With the operator token configured, the same `POST` succeeds (`201`, or `200` on replay):
+   ```bash
+   curl -i -X POST https://<your-domain>/api/v1/networks \
+     -H "Authorization: Bearer $FINSIM_ADMIN_TOKEN" \
+     -H "Content-Type: application/json" \
+     -d '{"id":"guard-check","name":"Guard check","currencies":["USD"]}'
+   ```
+
+5. **Verify Database Isolation:**
    Attempting to connect to port 5432 or 5433 from outside the VM should be completely rejected or timed out:
    ```bash
    nc -zv <YOUR_PUBLIC_IP> 5432

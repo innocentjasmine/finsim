@@ -37,17 +37,17 @@ FinSim never reads or writes your database. It only knows what your institution 
 | `GET /api/v1/transfers/{transactionId}` | State and stage history |
 | `GET /api/v1/transfers/{transactionId}/trace` | Every stage, call, and injected fault |
 | `POST /api/v1/transfers/{transactionId}/resolve` | Resolve an `UNKNOWN` transfer (supports both bank transfers per [ADR 0001](adr/0001-resolving-unknown-transfers.md) and ATM withdrawals per [ADR 0002](adr/0002-atm-participant-and-partial-dispense.md)) |
-| `POST/GET /api/v1/faults`, `DELETE /api/v1/faults/{faultId}` | Manage fault rules |
-| `POST /api/v1/institutions` | Register an institution (see [docs/registry.md](registry.md)) |
+| `POST/GET/DELETE /api/v1/faults`, `DELETE /api/v1/faults/{faultId}` | Manage or atomically clear fault rules (`403 ADMIN_DISABLED` on mutating calls when disabled in `prod`) |
+| `POST /api/v1/institutions` | Register an institution (see [docs/registry.md](registry.md); `403 ADMIN_DISABLED` when disabled in `prod`) |
 | `GET /api/v1/institutions` | List registered institutions |
 | `GET /api/v1/institutions/{id}` | Inspect an institution |
-| `PATCH /api/v1/institutions/{id}` | Suspend or reactivate an institution |
-| `POST /api/v1/networks` | Create a custom network (idempotent by `id`: `201` created, `200` matching replay, `409 NETWORK_ALREADY_EXISTS` on conflict) |
+| `PATCH /api/v1/institutions/{id}` | Suspend or reactivate an institution (`403 ADMIN_DISABLED` when disabled in `prod`) |
+| `POST /api/v1/networks` | Create a custom network (idempotent by `id`: `201` created, `200` matching replay, `409 NETWORK_ALREADY_EXISTS` on conflict; `403 ADMIN_DISABLED` when disabled in `prod`) |
 | `GET /api/v1/networks` | List networks |
 | `GET /api/v1/networks/{networkId}` | Inspect a network and its member institutions |
 | `GET /api/v1/networks/{networkId}/directory` | Dynamic participant directory discovery (active members, base URLs, declared capabilities) |
-| `POST /api/v1/networks/{networkId}/members` | Join an institution to a network |
-| `DELETE /api/v1/networks/{networkId}/members/{institutionId}` | Remove an institution from a network |
+| `POST /api/v1/networks/{networkId}/members` | Join an institution to a network (`403 ADMIN_DISABLED` when disabled in `prod`) |
+| `DELETE /api/v1/networks/{networkId}/members/{institutionId}` | Remove an institution from a network (`403 ADMIN_DISABLED` when disabled in `prod`) |
 | `GET /api/v1/clock` | Inspect virtual clock state (`virtualNow`, `baseline`, `pendingEvents`, `controlEnabled`) |
 | `POST /api/v1/clock/advance` | Deterministically advance virtual business time (`advanceBy` XOR `advanceTo`; `403 SIMULATION_CONTROL_DISABLED` when disabled in `prod`) |
 
@@ -58,7 +58,7 @@ FinSim never reads or writes your database. It only knows what your institution 
 3. **Money is a decimal string plus a currency** (`"100.00"`, `"USD"`), never a floating-point number.
 4. **Participants report only what they know.** A leg status is `ACCEPTED`, `COMPLETED`, or `REJECTED`. A participant never reports `UNKNOWN`.
 5. **`UNKNOWN` belongs to FinSim.** When a call to a participant times out, FinSim marks the transfer `UNKNOWN` (never `REJECTED`). It then blocks retries (`409 RECONCILIATION_REQUIRED`) until `resolve` has asked each institution what actually happened.
-6. **Rejection reason codes vs. API error codes.** A transfer rejected during orchestration is not an HTTP error: it is returned as a `Transfer` with `state: REJECTED` and a domain `reasonCode` (using ISO 20022 reason codes like `AC04`, `AM04`, `DUPL`, or FinSim platform codes like `FINSIM_TIMEOUT`), with `emittedBy` specifying `FINSIM`, `SOURCE`, or `DESTINATION`. Conversely, HTTP 4xx/5xx responses return the `Error` schema with machine-readable API error codes (`INVALID_REQUEST`, `MISSING_IDEMPOTENCY_KEY`, `IDEMPOTENCY_CONFLICT`, `RECONCILIATION_REQUIRED`, `TRANSFER_NOT_RESOLVABLE`, `NOT_FOUND`, `NETWORK_NOT_FOUND`, `NETWORK_ALREADY_EXISTS`, `INVALID_INSTITUTION`, `INSTITUTION_NOT_FOUND`, `INSTITUTION_ALREADY_EXISTS`, `NOT_A_MEMBER`, `INSTITUTION_SUSPENDED`, `CAPABILITY_NOT_SUPPORTED`, `SIMULATION_CONTROL_DISABLED`). `CAPABILITY_NOT_SUPPORTED` is also a transfer `reasonCode`: as an HTTP error it comes from the registry (422); as a `reasonCode` it is a rejection, not an HTTP error.
+6. **Rejection reason codes vs. API error codes.** A transfer rejected during orchestration is not an HTTP error: it is returned as a `Transfer` with `state: REJECTED` and a domain `reasonCode` (using ISO 20022 reason codes like `AC04`, `AM04`, `DUPL`, or FinSim platform codes like `FINSIM_TIMEOUT`), with `emittedBy` specifying `FINSIM`, `SOURCE`, or `DESTINATION`. Conversely, HTTP 4xx/5xx responses return the `Error` schema with machine-readable API error codes (`INVALID_REQUEST`, `MISSING_IDEMPOTENCY_KEY`, `IDEMPOTENCY_CONFLICT`, `RECONCILIATION_REQUIRED`, `TRANSFER_NOT_RESOLVABLE`, `NOT_FOUND`, `NETWORK_NOT_FOUND`, `NETWORK_ALREADY_EXISTS`, `INVALID_INSTITUTION`, `INSTITUTION_NOT_FOUND`, `INSTITUTION_ALREADY_EXISTS`, `NOT_A_MEMBER`, `INSTITUTION_SUSPENDED`, `ADMIN_DISABLED`, `CAPABILITY_NOT_SUPPORTED`, `SIMULATION_CONTROL_DISABLED`). `ADMIN_DISABLED` (403) is returned by guarded administrative routes in hosted `prod` deployments when no valid admin bearer token is sent (see [SECURITY.md](../SECURITY.md)). `CAPABILITY_NOT_SUPPORTED` is also a transfer `reasonCode`: as an HTTP error it comes from the registry (422); as a `reasonCode` it is a rejection, not an HTTP error.
 7. **Everything is `SYNTHETIC`.** Requests and responses carry `"provenance": "SYNTHETIC"`.
 
 ## Transfer states

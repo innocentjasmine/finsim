@@ -26,9 +26,11 @@ Everything is labeled `"provenance": "SYNTHETIC"`.
 | `POST /api/v1/networks/{networkId}/members` | Add `{"institutionId": "..."}` to a network. Idempotent |
 | `DELETE /api/v1/networks/{networkId}/members/{institutionId}` | Remove membership (`204`; `404` if network or membership is missing). |
 
-Registry mutations return `403 ADMIN_DISABLED` when `finsim.platform.admin-enabled=false`.
-It defaults to true for local development and false under the `prod` profile. See the
-[API catalogue](api-catalogue.md) and the [OpenAPI contract](../contract/finsim-v1.openapi.yaml).
+Registry mutations return `403 ADMIN_DISABLED` when `finsim.platform.admin-enabled=false`
+and no valid `Authorization: Bearer $FINSIM_ADMIN_TOKEN` is sent.
+It defaults to `true` for local development and `false` under the `prod` profile. See
+[SECURITY.md](../SECURITY.md), the [API catalogue](api-catalogue.md), and the
+[OpenAPI contract](../contract/finsim-v1.openapi.yaml).
 
 Registration is idempotent by its natural key instead of an `Idempotency-Key` header, because it is an administration call rather than a financial mutation.
 
@@ -40,7 +42,7 @@ Errors always look like `{"code": "...", "message": "..."}`:
 | `INVALID_REQUEST` | 400 | Malformed or missing request body |
 | `INSTITUTION_NOT_FOUND`, `NETWORK_NOT_FOUND` | 404 | Unknown id |
 | `MEMBER_NOT_FOUND` | 404 | Membership does not exist |
-| `ADMIN_DISABLED` | 403 | Registry mutations are disabled in the current environment |
+| `ADMIN_DISABLED` | 403 | Registry mutations (`POST` networks, `POST`/`PATCH` institutions, `POST`/`DELETE` members) when `finsim.platform.admin-enabled=false` (the `prod` default) and no valid admin bearer token is sent; see [SECURITY.md](../SECURITY.md) |
 | `INSTITUTION_ALREADY_EXISTS`, `NETWORK_ALREADY_EXISTS` | 409 | Same id, different definition |
 | `INSTITUTION_SUSPENDED`, `NOT_A_MEMBER`, `CAPABILITY_NOT_SUPPORTED` | 422 | Raised by routing checks inside FinSim |
 
@@ -64,7 +66,8 @@ a matching definition or `409` for a different definition. No `Idempotency-Key` 
 New networks have empty membership, the existing `sandbox-v1` scheme, and `SYNTHETIC` provenance.
 
 The shared production administration guard uses `finsim.platform.admin-enabled`
-(`FINSIM_PLATFORM_ADMIN_ENABLED`); hosted production defaults it to false.
+(`FINSIM_PLATFORM_ADMIN_ENABLED`, `false` in `prod`) with an optional operator token via
+`FINSIM_ADMIN_TOKEN` (`Authorization: Bearer <token>`).
 
 ## CLI
 

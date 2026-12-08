@@ -27,6 +27,12 @@ management:
 finsim:
   cors:
     allowed-origins: ${FINSIM_CORS_ALLOWED_ORIGINS:}
+  platform:
+    # Local development keeps mutating admin routes open (#177); application-prod.yml guards them.
+    admin-enabled: ${FINSIM_PLATFORM_ADMIN_ENABLED:true}
+    fault-injection-enabled: ${FINSIM_PLATFORM_FAULT_INJECTION_ENABLED:true}
+    # Optional operator token (>= 32 chars). Sent as "Authorization: Bearer <token>". Never logged.
+    admin-token: ${FINSIM_ADMIN_TOKEN:}
   registry:
     allow-private-addresses: true   # local development; set false for shared deployments
     internal-hosts: ${FINSIM_REGISTRY_INTERNAL_HOSTS:}
@@ -48,6 +54,4 @@ finsim:
           capabilities: [ACCOUNT_DEBIT, ACCOUNT_CREDIT, STATUS_QUERY]
   simulation:
     control-enabled: ${FINSIM_SIMULATION_CONTROL_ENABLED:true}
-  platform:
-    admin-enabled: ${FINSIM_PLATFORM_ADMIN_ENABLED:true}
 

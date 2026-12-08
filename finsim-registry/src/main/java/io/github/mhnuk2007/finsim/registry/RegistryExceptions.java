@@ -55,12 +55,6 @@ public final class RegistryExceptions {
     }
   }
 
-  public static class AdminDisabled extends RegistryException {
-    public AdminDisabled() {
-      super("ADMIN_DISABLED", "Registry mutations are disabled in this environment.");
-    }
-  }
-
   public static class CapabilityNotSupported extends RegistryException {
     public CapabilityNotSupported(String institutionId, Capability capability) {
       super(

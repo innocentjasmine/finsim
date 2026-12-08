@@ -14,6 +14,11 @@ info:
     All mutating calls require an `Idempotency-Key` header.
     `transactionId` is a business identifier and is never an authentication credential.
     Every simulated entity carries `provenance: SYNTHETIC`.
+
+    Mutating administrative routes (create network, register/update institution,
+    add/remove network member, and fault-rule create/clear/delete) are open in local development.
+    Hosted `prod` deployments disable them by default and return 403 `ADMIN_DISABLED`; an operator
+    can still call them with `Authorization: Bearer <admin token>` when `FINSIM_ADMIN_TOKEN` is configured.
   contact:
     url: https://github.com/mhnuk2007/finsim
 servers:
@@ -405,6 +410,9 @@ paths:
       operationId: addFault
       summary: Add a fault rule on calls from FinSim to a participant.
       description: Adds a fault rule (DELAY, TIMEOUT, or DUPLICATE_DELIVERY) on calls from FinSim to a participant.
+      security:
+        - {}
+        - adminBearer: []
       requestBody:
         required: true
         content:
@@ -421,6 +429,8 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+        "403":
+          $ref: "#/components/responses/AdminDisabled"
     get:
       tags: [Network API]
       operationId: listFaults
@@ -439,9 +449,14 @@ paths:
       operationId: clearFaults
       summary: Clear all active fault rules.
       description: Atomically removes all active fault injection rules and resets evaluator state. Idempotent (returns 204 even when zero rules are active).
+      security:
+        - {}
+        - adminBearer: []
       responses:
         "204":
           description: All active fault rules cleared.
+        "403":
+          $ref: "#/components/responses/AdminDisabled"
 
   /api/v1/faults/{faultId}:
     delete:
@@ -449,6 +464,9 @@ paths:
       operationId: removeFault
       summary: Remove a fault rule.
       description: Removes a fault rule by id.
+      security:
+        - {}
+        - adminBearer: []
       parameters:
         - name: faultId
           in: path
@@ -457,6 +475,8 @@ paths:
       responses:
         "204":
           description: Removed.
+        "403":
+          $ref: "#/components/responses/AdminDisabled"
         "404":
           description: Fault rule not found.
           content:
@@ -471,6 +491,9 @@ paths:
       description: |
         Registers an institution. Idempotent by id: an identical registration returns 200 with
         the existing institution; a different definition for an existing id returns 409.
+      security:
+        - {}
+        - adminBearer: []
       requestBody:
         required: true
         content:
@@ -490,10 +513,7 @@ paths:
         "400":
           $ref: "#/components/responses/BadRequest"
         "403":
-          description: Registry administration is disabled (`ADMIN_DISABLED`).
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Error" }
+          $ref: "#/components/responses/AdminDisabled"
         "409":
           description: An institution with this id already exists with a different definition.
           content:
@@ -543,6 +563,9 @@ paths:
         Changes status between ACTIVE and SUSPENDED. Suspended institutions are rejected by
         subsequent routing checks. Registry mutations return 403 ADMIN_DISABLED when
         `finsim.platform.admin-enabled` is false (the production default).
+      security:
+        - {}
+        - adminBearer: []
       parameters:
         - name: id
           in: path
@@ -565,10 +588,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "403":
-          description: Registry administration is disabled (`ADMIN_DISABLED`).
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Error" }
+          $ref: "#/components/responses/AdminDisabled"
         "404":
           description: No institution with this id.
           content:
@@ -586,6 +606,9 @@ paths:
         Currency order and duplicate entries do not affect equality. A different name or
         currency set for the same id returns 409 NETWORK_ALREADY_EXISTS without changes.
         New networks have no members and use the sandbox-v1 scheme.
+      security:
+        - {}
+        - adminBearer: []
       requestBody:
         required: true
         content:
@@ -608,10 +631,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "403":
-          description: Registry administration is disabled (`ADMIN_DISABLED`).
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Error" }
+          $ref: "#/components/responses/AdminDisabled"
         "409":
           description: NETWORK_ALREADY_EXISTS; this id has a different name or currency set.
           content:
@@ -652,7 +672,8 @@ paths:
           description: No network with this id.
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/Error" }
+              schema:
+                $ref: "#/components/schemas/Error"
 
   /api/v1/networks/{networkId}/members:
     post:
@@ -662,6 +683,9 @@ paths:
       description: |
         Adds an institution to a network. Idempotent: adding an institution that is already
         a member returns the network unchanged. A blank institutionId returns 400.
+      security:
+        - {}
+        - adminBearer: []
       parameters:
         - name: networkId
           in: path
@@ -680,13 +704,10 @@ paths:
               schema: { $ref: "#/components/schemas/Network" }
         "400":
           $ref: "#/components/responses/BadRequest"
+        "403":
+          $ref: "#/components/responses/AdminDisabled"
         "404":
           description: No network with this id, or no institution with the given id.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Error" }
-        "403":
-          description: Registry administration is disabled (`ADMIN_DISABLED`).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -697,6 +718,9 @@ paths:
       operationId: removeMember
       summary: Remove an institution from a network.
       description: Removes membership only; it does not delete the institution or existing transfer history.
+      security:
+        - {}
+        - adminBearer: []
       parameters:
         - name: networkId
           in: path
@@ -710,10 +734,7 @@ paths:
         "204":
           description: Membership removed.
         "403":
-          description: Registry administration is disabled (`ADMIN_DISABLED`).
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Error" }
+          $ref: "#/components/responses/AdminDisabled"
         "404":
           description: Network or membership not found.
           content:
@@ -778,7 +799,25 @@ components:
       description: Business identifier. Not an authentication credential.
       schema: { type: string }
 
+  securitySchemes:
+    adminBearer:
+      type: http
+      scheme: bearer
+      description: |
+        Optional operator token (`FINSIM_ADMIN_TOKEN`, at least 32 characters). Only checked on
+        guarded administrative routes when their toggle is disabled (the `prod` default). Compared
+        in constant time and never logged.
+
   responses:
+    AdminDisabled:
+      description: |
+        ADMIN_DISABLED. This administrative route is disabled on this deployment
+        (`finsim.platform.admin-enabled=false` for registry routes,
+        `finsim.platform.fault-injection-enabled=false` for fault rules) and the request did not
+        carry a valid admin bearer token.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
     BadRequest:
       description: Invalid or missing fields, or a missing Idempotency-Key.
       content:
@@ -1187,7 +1226,7 @@ components:
             Machine-readable API error code for an HTTP 4xx/5xx response. A transfer that is
             rejected during orchestration is not an Error: it is returned as a Transfer with
             state REJECTED and a reasonCode.
-          examples: [INVALID_REQUEST, MISSING_IDEMPOTENCY_KEY, IDEMPOTENCY_CONFLICT, RECONCILIATION_REQUIRED, TRANSFER_NOT_RESOLVABLE, NOT_FOUND, NETWORK_NOT_FOUND, INVALID_INSTITUTION, INSTITUTION_NOT_FOUND, INSTITUTION_ALREADY_EXISTS, NETWORK_ALREADY_EXISTS, NOT_A_MEMBER, INSTITUTION_SUSPENDED, CAPABILITY_NOT_SUPPORTED, SIMULATION_CONTROL_DISABLED]
+          examples: [INVALID_REQUEST, MISSING_IDEMPOTENCY_KEY, IDEMPOTENCY_CONFLICT, RECONCILIATION_REQUIRED, TRANSFER_NOT_RESOLVABLE, NOT_FOUND, NETWORK_NOT_FOUND, INVALID_INSTITUTION, INSTITUTION_NOT_FOUND, INSTITUTION_ALREADY_EXISTS, NETWORK_ALREADY_EXISTS, NOT_A_MEMBER, INSTITUTION_SUSPENDED, ADMIN_DISABLED, CAPABILITY_NOT_SUPPORTED, SIMULATION_CONTROL_DISABLED]
         message: { type: string }
         stage: { type: string }
         emittedBy: { type: string, enum: [FINSIM, SOURCE, DESTINATION] }

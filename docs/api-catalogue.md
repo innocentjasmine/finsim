@@ -25,10 +25,10 @@ Per [`CONTRIBUTING.md`](../CONTRIBUTING.md), an **Architecture Decision Record**
 
 ### Security & Hosted `prod` Guards ([`SECURITY.md`](../SECURITY.md))
 
-- **Local-sandbox authentication boundary:** Per [`SECURITY.md`](../SECURITY.md), FinSim's `/api/v1/*` endpoints currently have **no authentication** and must not be exposed directly to untrusted networks without network isolation or an operator guard.
+- **Local-sandbox authentication boundary:** Per [`SECURITY.md`](../SECURITY.md), FinSim has **no user accounts or RBAC**. Hosted `prod` deployments guard administrative registry/fault routes behind an optional operator bearer token (`FINSIM_ADMIN_TOKEN`), while synthetic transfer, resolve, and ATM withdrawal endpoints remain open and must not be exposed to untrusted networks if a public shared sandbox is unacceptable.
 - **`prod` profile SSRF protection ([`application-prod.yml`](../finsim-api/src/main/resources/application-prod.yml)):** `finsim.registry.allow-private-addresses` defaults to `false` (`FINSIM_REGISTRY_ALLOW_PRIVATE_ADDRESSES=false`), blocking RFC 1918, loopback, CGNAT (`100.64.0.0/10`), IPv6 ULA (`fc00::/7`), and link-local cloud metadata addresses (`169.254.169.254`, `fe80::/10`) while allowing only explicit `FINSIM_REGISTRY_INTERNAL_HOSTS` (see [`docs/deployment-oracle-cloud.md`](deployment-oracle-cloud.md)).
 - **`prod` simulation-control guard ([ADR 0003](adr/0003-virtual-clock-api-and-control-guard.md)):** `finsim.simulation.control-enabled` defaults to `true` locally and `false` in `prod` (`FINSIM_SIMULATION_CONTROL_ENABLED=false`). `SimulationControlGuard` rejects mutating simulation-control endpoints (`POST /api/v1/clock/advance` today, plus proposed `/api/v1/simulations/*` snapshots and reset) with `403 SIMULATION_CONTROL_DISABLED` when disabled.
-- **Hosted mutating-endpoint & Cockpit guards:** Registry mutations are guarded by `finsim.platform.admin-enabled` (`FINSIM_PLATFORM_ADMIN_ENABLED`), which defaults to false in `prod` (`#194`). Broader protection across other `/api/v1/*` mutations (`#177`) and optional Web Cockpit operator bearer-token / read-only `prod` mode (`#214`) remain tracked separately.
+- **Hosted mutating-endpoint & Cockpit guards ([#177](https://github.com/mhnuk2007/finsim/issues/177)):** `AdminGuardInterceptor` enforces two `prod`-default-`false` toggles—`finsim.platform.admin-enabled` (`FINSIM_PLATFORM_ADMIN_ENABLED`) for registry mutations (`POST /api/v1/networks`, `POST /api/v1/institutions`, `PATCH /api/v1/institutions/{id}`, `POST /api/v1/networks/{networkId}/members`, `DELETE /api/v1/networks/{networkId}/members/{institutionId}`) and `finsim.platform.fault-injection-enabled` (`FINSIM_PLATFORM_FAULT_INJECTION_ENABLED`) for fault mutations (`POST /api/v1/faults`, `DELETE /api/v1/faults`, `DELETE /api/v1/faults/{faultId}`)—returning `403 ADMIN_DISABLED` unless an operator supplies `Authorization: Bearer $FINSIM_ADMIN_TOKEN` (minimum 32 characters). Transfer rate limits and Web Cockpit token/read-only `prod` mode (`#214`) remain tracked as `#177` follow-ups.
 
 ---
 
@@ -71,16 +71,16 @@ Registration and network administration calls use natural-key idempotency instea
 
 | Method & Path | Status | HTTP Statuses | Purpose & Notes |
 |---|---|---|---|
-| `POST /api/v1/institutions` | `[Implemented]` | `201`, `200`, `400`, `403`, `409` | Register an institution (identical repeat returns `200`; conflicting definition returns `409 INSTITUTION_ALREADY_EXISTS`; private `baseUrl` checks enforced; `403 ADMIN_DISABLED` when registry administration is disabled). |
+| `POST /api/v1/institutions` | `[Implemented]` | `201`, `200`, `400`, `403`, `409` | Register an institution (identical repeat returns `200`; conflicting definition returns `409 INSTITUTION_ALREADY_EXISTS`; private `baseUrl` checks enforced; `403 ADMIN_DISABLED` when registry administration is disabled without `adminBearer`). |
 | `GET /api/v1/institutions` | `[Implemented]` | `200` | List all registered institutions sorted by `id`. |
 | `GET /api/v1/institutions/{id}` | `[Implemented]` | `200`, `404` | Inspect one registered institution (`404 INSTITUTION_NOT_FOUND`). |
-| `PATCH /api/v1/institutions/{id}` | `[Implemented]` | `200`, `400`, `403`, `404` | Update status between `ACTIVE` and `SUSPENDED`; subsequent routing checks enforce the status (`404 INSTITUTION_NOT_FOUND`, `403 ADMIN_DISABLED`). |
-| `POST /api/v1/networks` | `[Implemented]` | `201`, `200`, `400`, `403`, `409` | Create a custom network (`#205`/`#252`; `sandbox-v1` scheme; identical trimmed `name` + currency set returns `200`; conflict returns `409 NETWORK_ALREADY_EXISTS`; `403 ADMIN_DISABLED` when registry administration is disabled). |
+| `PATCH /api/v1/institutions/{id}` | `[Implemented]` | `200`, `400`, `403`, `404` | Update status between `ACTIVE` and `SUSPENDED`; subsequent routing checks enforce the status (`404 INSTITUTION_NOT_FOUND`, `403 ADMIN_DISABLED` without `adminBearer`). |
+| `POST /api/v1/networks` | `[Implemented]` | `201`, `200`, `400`, `403`, `409` | Create a custom network (`#205`/`#252`; `sandbox-v1` scheme; identical trimmed `name` + currency set returns `200`; conflict returns `409 NETWORK_ALREADY_EXISTS`; `403 ADMIN_DISABLED` when registry administration is disabled without `adminBearer`). |
 | `GET /api/v1/networks` | `[Implemented]` | `200` | List all networks sorted by `id`. |
 | `GET /api/v1/networks/{networkId}` | `[Implemented]` | `200`, `404` | Inspect one network, including `memberIds`, `currencies`, and `scheme`. |
 | `GET /api/v1/networks/{networkId}/directory` | `[Implemented]` | `200`, `404` | Dynamic participant directory discovery (active members, `baseUrl`s, declared capabilities). |
-| `POST /api/v1/networks/{networkId}/members` | `[Implemented]` | `200`, `400`, `403`, `404` | Add an institution to a network (idempotent; `403 ADMIN_DISABLED` when registry administration is disabled). |
-| `DELETE /api/v1/networks/{networkId}/members/{institutionId}` | `[Implemented]` | `204`, `403`, `404` | Remove a network membership without deleting the institution or transfer history (`404 MEMBER_NOT_FOUND` or `NETWORK_NOT_FOUND`). |
+| `POST /api/v1/networks/{networkId}/members` | `[Implemented]` | `200`, `400`, `403`, `404` | Add an institution to a network (idempotent; `403 ADMIN_DISABLED` when registry administration is disabled without `adminBearer`). |
+| `DELETE /api/v1/networks/{networkId}/members/{institutionId}` | `[Implemented]` | `204`, `403`, `404` | Remove a network membership without deleting the institution or transfer history (`404 MEMBER_NOT_FOUND` or `NETWORK_NOT_FOUND`, `403 ADMIN_DISABLED` without `adminBearer`). |
 
 ### 2.2 Transfers & Orchestration (`TransferController`)
 
@@ -103,10 +103,10 @@ Registration and network administration calls use natural-key idempotency instea
 
 | Method & Path | Status | HTTP Statuses | Purpose & Notes |
 |---|---|---|---|
-| `POST /api/v1/faults` | `[Implemented]` | `201`, `400` | Register a fault rule (`DELAY`, `TIMEOUT`, `DUPLICATE_DELIVERY`), optionally scoped by `targetStage`, `timeoutBehavior` (`NONE`, `RESPONSE_LOST_AFTER_PROCESSING`), `times`, and deterministic PRNG `seed`. |
+| `POST /api/v1/faults` | `[Implemented]` | `201`, `400`, `403` | Register a fault rule (`DELAY`, `TIMEOUT`, `DUPLICATE_DELIVERY`), optionally scoped by `targetStage`, `timeoutBehavior` (`NONE`, `RESPONSE_LOST_AFTER_PROCESSING`), `times`, and deterministic PRNG `seed` (`403 ADMIN_DISABLED` when `finsim.platform.fault-injection-enabled=false` without `adminBearer`). |
 | `GET /api/v1/faults` | `[Implemented]` | `200` | List active fault rules. |
-| `DELETE /api/v1/faults` | `[Implemented]` | `204` | Atomically remove all active fault rules and reset PRNG evaluator state (`#193`/`#266`). |
-| `DELETE /api/v1/faults/{faultId}` | `[Implemented]` | `204`, `404` | Remove one fault rule by `faultId`. |
+| `DELETE /api/v1/faults` | `[Implemented]` | `204`, `403` | Atomically remove all active fault rules and reset PRNG evaluator state (`#193`/`#266`; `403 ADMIN_DISABLED` without `adminBearer`). |
+| `DELETE /api/v1/faults/{faultId}` | `[Implemented]` | `204`, `403`, `404` | Remove one fault rule by `faultId` (`403 ADMIN_DISABLED` without `adminBearer`). |
 
 ### 2.5 Virtual Clock & Simulation Control (`VirtualClockController`)
 
@@ -188,4 +188,4 @@ All M3 and Horizon routes are **`[Planned]`** and require an ADR before implemen
 | Ledger HTTP reads | `/api/v1/ledger/balances`, `/api/v1/ledger/accounts/{institutionId}/{accountReference}/entries`, `/api/v1/ledger/transactions/{transactionId}` | Duplicate `/api/v1/accounts/...` paths or single-field account IDs |
 | Monetary precision | String decimal, `BigDecimal`, SQL `NUMERIC(22, 8)` | `float`, `double`, or reduced SQL scale |
 | Flyway migrations | Sequential after `V9__double_entry_ledger.sql` (`V10+`) | Colliding version numbers across PRs |
-| Hosted `prod` safety | `finsim.simulation.control-enabled=false`, `finsim.registry.allow-private-addresses=false` | Unprotected clock/snapshot mutations in `prod` |
+| Hosted `prod` safety | `finsim.simulation.control-enabled=false`, `finsim.platform.admin-enabled=false`, `finsim.platform.fault-injection-enabled=false`, `finsim.registry.allow-private-addresses=false` | Unprotected admin, fault, or clock/snapshot mutations in `prod` |
