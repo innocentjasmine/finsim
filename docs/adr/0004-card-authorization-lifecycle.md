@@ -1,6 +1,6 @@
 # ADR 0004: Card Authorization Lifecycle (`authorize`, `capture`, `void`, `expiry`)
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-06
 - **Deciders:** @mhnuk2007, @innocentjasmine
 - **Comment period ends:** 2026-12-13
@@ -13,12 +13,12 @@ The prerequisites from Milestone 1 and early Milestone 2 are now in place or spe
 
 1. **Double-entry ledger & holds (`#28` / `#258`):** `accounts` in Flyway `V9__double_entry_ledger.sql` already includes `settled_balance`, non-negative `reserved_balance` (`NUMERIC(22, 8)`), `simulation_run_id` run-scoping, and atomic `LedgerService.placeHold`, `releaseHold`, and `captureHold` operations enforcing `available + reserved == settled`.
 2. **Deterministic virtual clock (`#27`, `#173` / `#256`):** `VirtualClock` (`finsim-sim`) and `/api/v1/clock*` (`io.github.mhnuk2007.finsim.simulation`) allow business expiration timestamps (`expiresAt`) to trigger deterministically without wall-clock `Thread.sleep`.
-3. **Snapshot & run-scoped reset (`#32` / ADR 0005 in PR `#255`):** Active simulation state must track `simulation_run_id` and plug into ADR 0005's additive `SnapshotParticipant` contract once `#32` merges.
+3. **Snapshot & run-scoped reset (`#32` / [ADR 0005](0005-simulation-snapshot-reset-restore.md)):** Active simulation state must track `simulation_run_id` and plug into ADR 0005's additive `SnapshotParticipant` contract when `#32` lands.
 4. **External institution boundary (`docs/roadmap.md` §7):** *FinSim never mutates an external institution's data* and *routes only to declared capabilities*. Existing Milestone 1 sample banks (`bank-a`, `bank-b`) only declare `ACCOUNT_DEBIT`, `ACCOUNT_CREDIT`, and `STATUS_QUERY`.
 
 Per `CONTRIBUTING.md`, introducing a new aggregate state machine, capability extension, database tables, and `/api/v1/authorizations*` OpenAPI routes requires an accepted ADR first.
 
-Related work: [#28](https://github.com/mhnuk2007/finsim/issues/28) / [#258](https://github.com/mhnuk2007/finsim/pull/258), [#172](https://github.com/mhnuk2007/finsim/issues/172) ([ADR 0006 (#260)](https://github.com/mhnuk2007/finsim/pull/260)), [#173](https://github.com/mhnuk2007/finsim/issues/173) ([ADR 0003](0003-virtual-clock-api-and-control-guard.md)), [#177](https://github.com/mhnuk2007/finsim/issues/177), [#32](https://github.com/mhnuk2007/finsim/issues/32) (ADR 0005), [#204](https://github.com/mhnuk2007/finsim/issues/204), [#213](https://github.com/mhnuk2007/finsim/issues/213).
+Related work: [#28](https://github.com/mhnuk2007/finsim/issues/28) / [#258](https://github.com/mhnuk2007/finsim/pull/258), [#172](https://github.com/mhnuk2007/finsim/issues/172) ([ADR 0006 (#260)](https://github.com/mhnuk2007/finsim/pull/260)), [#173](https://github.com/mhnuk2007/finsim/issues/173) ([ADR 0003](0003-virtual-clock-api-and-control-guard.md)), [#174](https://github.com/mhnuk2007/finsim/issues/174) ([api-catalogue.md](../api-catalogue.md)), [#177](https://github.com/mhnuk2007/finsim/issues/177), [#32](https://github.com/mhnuk2007/finsim/issues/32) ([ADR 0005](0005-simulation-snapshot-reset-restore.md)), [#204](https://github.com/mhnuk2007/finsim/issues/204), [#213](https://github.com/mhnuk2007/finsim/issues/213).
 
 ## Decision
 
@@ -60,7 +60,7 @@ AUTHORIZED ──▶ PARTIALLY_CAPTURED ──▶ CAPTURED   (remainingHold == 0
 
 To honor **Locked Rule 1** (*FinSim never mutates an external institution's data*) and **Locked Rule 2** (*Institutions declare capabilities; FinSim routes only to what they declare*) without breaking Milestone 1 sample banks:
 
-- **Default (Platform-Managed Holds for M1/M2 Banks):** When the issuing bank declares standard `ACCOUNT_DEBIT` + `ACCOUNT_CREDIT` (without external hold management), FinSim manages the authorization reservation solely inside FinSim's own ledger (`accounts.reserved_balance`) and executes participant settlement over existing `POST /finsim/v1/legs` (`DEBIT` / `CREDIT`) when **capture** runs (suppressing duplicate `STANDARD` journal emission in favor of `HOLD_CAPTURE` per §2.2). External bank state is never mutated directly.
+- **Default (Platform-Managed Holds for M1/M2 Banks):** When the issuing bank declares standard `ACCOUNT_DEBIT` + `ACCOUNT_CREDIT` (without external hold management), FinSim manages the authorization reservation solely inside FinSim's own ledger (`accounts.reserved_balance`) and executes participant settlement over existing `POST /finsim/v1/payments` (`DEBIT` / `CREDIT`) when **capture** runs (suppressing duplicate `STANDARD` journal emission in favor of `HOLD_CAPTURE` per §2.2). External bank state is never mutated directly.
 - **Optional External Hold Capability (`Capability.CARD_AUTHORIZATION`):** Reserve an additive `CARD_AUTHORIZATION` capability in `finsim-registry` (and Flyway capability `CHECK` constraint) for future/custom issuer participants that expose `/finsim/v1/authorizations` (`POST /holds`, `/capture`, `/void`, `STATUS_QUERY`). When an issuer declares `CARD_AUTHORIZATION`, FinSim routes hold lifecycle calls exclusively through the `ParticipantClient` SSRF-guarded HTTP adapter with idempotency keys and `UNKNOWN` resolution parity; when not declared, FinSim handles holds locally in FinSim's ledger as above.
 - Merchant / acquirer target validation requires an active member in `networkId` (e.g., `MERCHANT`, `PAYMENT_GATEWAY`, or `BANK` declaring `ACCOUNT_CREDIT` for capture settlement), rejecting missing capability/membership with standard routing/capability errors.
 
@@ -86,7 +86,7 @@ To honor **Locked Rule 1** (*FinSim never mutates an external institution's data
 
 - **Idempotency & Concurrency:** Every mutating endpoint requires `Idempotency-Key` (8..128 chars) scoped to `(simulation_run_id, idempotency_key)` (for `/capture` and `/void`, scoped per `(simulation_run_id, authorization_id, idempotency_key)`). Concurrent requests against the same `Authorization` serialize safely via optimistic locking (`@Version`) / deterministic row locking matching `Transfer` and `LedgerService`.
 - **New `ApiErrorCode`s:** Add `AUTHORIZATION_NOT_FOUND` (or reuse `NOT_FOUND` + specific `AUTHORIZATION_ALREADY_TERMINAL`, `AUTHORIZATION_EXPIRED`, `OVER_CAPTURE_NOT_ALLOWED`, `INSUFFICIENT_AVAILABLE_BALANCE`) registered identically in `ApiErrorCode`, OpenAPI `Error.properties.code.examples`, and `ErrorCodeContractTest`.
-- **Hosted `prod` guard (`#173`, `#177`):** `GET /api/v1/authorizations/{authorizationId}` is always readable. Advancing virtual time to trigger expiry via `POST /api/v1/clock/advance` is already gated by `SimulationControlGuard` (`finsim.simulation.control-enabled=false` in `prod`), while mutating `/authorizations*` write routes align cleanly with the platform write-guard configuration in `#177` (or optional guard hook if hosted read-only demos require locking card auth creation).
+- **Hosted `prod` guard (`#173`, `#177`):** `GET /api/v1/authorizations/{authorizationId}` is always readable. Advancing virtual time to trigger expiry via `POST /api/v1/clock/advance` is already gated by `SimulationControlGuard` (`finsim.simulation.control-enabled=false` in `prod`), while registry/fault admin writes use `AdminGuardInterceptor` (`#177` / `#262`, `finsim.platform.admin-enabled` / `finsim.platform.fault-injection-enabled`). Mutating `/api/v1/authorizations*` endpoints mirror `POST /api/v1/networks/{networkId}/transfers` (remaining runnable for sandbox/demo scenarios unless explicitly added to `AdminGuardInterceptor`).
 
 ### 6. Spring Modulith Boundary & Schema Migration
 
@@ -106,7 +106,7 @@ To honor **Locked Rule 1** (*FinSim never mutates an external institution's data
 
 - **Easier:** Completes the remaining committed Milestone 2 domain pillar (`#204`), directly unblocks Web Cockpit `#213` (Card Authorization flow visualizer), and proves end-to-end integration across `finsim-core`, `finsim-sim` (`VirtualClock`), and `LedgerService` (`#28`).
 - **Harder / riskier:** Coordinating lazy expiry on `/capture`/`/void` alongside scheduled `VirtualClock` callbacks and concurrent optimistic-locking retries requires enforcing strict `VirtualClock` lock -> PostgreSQL row lock ordering (reading `virtualClock.now()` before transactions begin and scheduling after commit) so expiry callbacks never deadlock with `POST /api/v1/clock/advance`, plus gating `captureHold` behind participant `DEBIT`/`CREDIT` completion without double-posting.
-- **Migration / docs:** Implementation PR will add the next sequential Flyway migration, update `contract/finsim-v1.openapi.yaml`, `ErrorCodeContractTest`, `OpenApiDocumentationTests`, `docs/api-catalogue.md` (`#174`), `docs/database.md`, `docs/roadmap.md`, and `docs/architecture/authorizations.md`.
+- **Migration / docs:** Implementation PR will add the next sequential Flyway migration, update `contract/finsim-v1.openapi.yaml`, `ErrorCodeContractTest`, `OpenApiDocumentationTests`, [docs/api-catalogue.md](../api-catalogue.md), [docs/database.md](../database.md), [docs/roadmap.md](../roadmap.md), and `docs/architecture/authorizations.md`.
 - **Locked rules touched:** Preserves Locked Rules 1, 2, 3, 5, 6, 7, 9, and 10 along with Roadmap Correction 5 ("Two Clocks Rule"). Leaves M1 `/finsim/v1/*` participant endpoints backward-compatible.
 
 ## Verification
