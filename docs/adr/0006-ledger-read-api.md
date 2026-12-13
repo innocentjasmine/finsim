@@ -1,19 +1,19 @@
 # ADR 0006: Read-Only Double-Entry Ledger HTTP API (`/api/v1/ledger/*`)
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-06
 - **Deciders:** @mhnuk2007, @innocentjasmine
 - **Comment period ends:** 2026-12-13
 
-*(Note on ADR numbering: ADR `0004` is reserved for Card Authorization lifecycle in `#204`, and ADR `0005` is Proposed in PR `#255` for `#32` Simulation Snapshot, Reset and Restore Engine.)*
+*(Note on ADR numbering: ADR `0004` covers Card Authorization lifecycle in [#204](https://github.com/mhnuk2007/finsim/issues/204) / [#261](https://github.com/mhnuk2007/finsim/pull/261), [ADR 0005](0005-simulation-snapshot-reset-restore.md) covers `#32` Simulation Snapshot, Reset and Restore Engine, and [ADR 0007](0007-registry-lifecycle-api.md) covers `#194` Registry Lifecycle API.)*
 
 ## Context
 
-Issue [#28](https://github.com/mhnuk2007/finsim/issues/28) (shipped via PR [#258](https://github.com/mhnuk2007/finsim/pull/258) and documented in PR [#259](https://github.com/mhnuk2007/finsim/pull/259)) established the append-only double-entry ledger domain in `finsim-core`, the `io.github.mhnuk2007.finsim.ledger` Spring Modulith module in `finsim-api`, and Flyway `V9__double_entry_ledger.sql` (`accounts`, `journal_entries`, `journal_postings`, PostgreSQL immutability rules, deferred balance constraint trigger, `NUMERIC(22, 8)` precision, `FIXTURE_EQUITY` opening entries, hold reservation fields, and `simulation_run_id` run-scoping aligned with ADR 0005).
+Issue [#28](https://github.com/mhnuk2007/finsim/issues/28) (shipped via PR [#258](https://github.com/mhnuk2007/finsim/pull/258) and documented in PR [#259](https://github.com/mhnuk2007/finsim/pull/259)) established the append-only double-entry ledger domain in `finsim-core`, the `io.github.mhnuk2007.finsim.ledger` Spring Modulith module in `finsim-api`, and Flyway `V9__double_entry_ledger.sql` (`accounts`, `journal_entries`, `journal_postings`, PostgreSQL immutability rules, deferred balance constraint trigger, `NUMERIC(22, 8)` precision, `FIXTURE_EQUITY` opening entries, hold reservation fields, and `simulation_run_id` run-scoping aligned with [ADR 0005](0005-simulation-snapshot-reset-restore.md)).
 
 However, `finsim-api` still exposes no HTTP read endpoints for the CLI, Web Simulation Cockpit ([#211](https://github.com/mhnuk2007/finsim/issues/211)), or integration/audit suites to inspect materialized account balances, composite account statements, or balanced journal entries over HTTP. Per `CONTRIBUTING.md`, `GOVERNANCE.md`, and maintainer feedback on [#172](https://github.com/mhnuk2007/finsim/issues/172), adding new `/api/v1/ledger/*` routes and schemas to `contract/finsim-v1.openapi.yaml` requires an ADR defining path structure, composite account addressing, pagination/filtering bounds, deterministic ordering, exact decimal serialization, and error semantics prior to implementation.
 
-Related work: [#28](https://github.com/mhnuk2007/finsim/issues/28) / [#258](https://github.com/mhnuk2007/finsim/pull/258), [#172](https://github.com/mhnuk2007/finsim/issues/172), [#204](https://github.com/mhnuk2007/finsim/issues/204) (ADR 0004), [#211](https://github.com/mhnuk2007/finsim/issues/211), [#32](https://github.com/mhnuk2007/finsim/issues/32) (ADR 0005 in [#255](https://github.com/mhnuk2007/finsim/pull/255)), [ledger.md](../architecture/ledger.md).
+Related work: [#28](https://github.com/mhnuk2007/finsim/issues/28) / [#258](https://github.com/mhnuk2007/finsim/pull/258), [#172](https://github.com/mhnuk2007/finsim/issues/172), [#174](https://github.com/mhnuk2007/finsim/issues/174) ([api-catalogue.md](../api-catalogue.md)), [#204](https://github.com/mhnuk2007/finsim/issues/204) ([ADR 0004 (#261)](https://github.com/mhnuk2007/finsim/pull/261)), [#211](https://github.com/mhnuk2007/finsim/issues/211), [#32](https://github.com/mhnuk2007/finsim/issues/32) ([ADR 0005](0005-simulation-snapshot-reset-restore.md)), [ledger.md](../architecture/ledger.md).
 
 ## Decision
 
@@ -44,7 +44,7 @@ Expose three read-only endpoints on `finsim-api` under a single canonical `/api/
    - Optional filters: `currency` (`^[A-Z]{3}$`), `from` (ISO-8601 `date-time`, inclusive lower bound on `postedAt`), `to` (ISO-8601 `date-time`, inclusive upper bound on `postedAt`), `simulationRunId`, `limit` (`1..100`, default `25`), `offset` (`>= 0`, default `0`).
    - **Validation (`400 INVALID_REQUEST`):** Invalid `currency` pattern, unparseable `from`/`to`, `from > to`, `limit < 1` or `limit > 100`, `offset < 0`, or blank/oversized identifiers return HTTP `400` with OpenAPI `Error` (`code: "INVALID_REQUEST"`).
    - **Not-found (`404 NOT_FOUND`):** If no `accounts` row exists for `(simulationRunId, institutionId, accountReference)` (and for `currency` when a `currency` filter is specified), return HTTP `404` with OpenAPI `Error` (`code: "NOT_FOUND"`).
-   - **Deterministic ordering:** `postedAt DESC, id DESC` (where `postedAt` is `journal_entries.created_at` and `id` is `journal_postings.id`), returning `{ simulationRunId, account, items, limit, offset, total }`. Each item surfaces posting identity (`postingId`, `direction`, `amount`, `currency`, `sequenceNum`) and entry context (`entryId`, `transactionId`, `entryType`, `reversesEntryId`, `virtualTimestamp`, `postedAt`, `description`, `provenance`).
+   - **Deterministic ordering:** `postedAt DESC, id DESC` (where `postedAt` is `journal_entries.created_at` and `id` is `journal_postings.id`), returning `{ simulationRunId, account, items, limit, offset, total }`, where top-level `account` is `AccountRef` (`{ institutionId, accountReference }`) so multi-currency statements without `?currency=` cleanly carry per-item currency. Each item surfaces posting identity (`postingId`, `direction`, `amount`, `currency`, `sequenceNum`) and entry context (`entryId`, `transactionId`, `entryType`, `reversesEntryId`, `virtualTimestamp`, `postedAt`, `description`, `provenance`).
 
 3. **`GET /api/v1/ledger/transactions/{transactionId}`**
    - Path param: `transactionId` (non-blank, max 64 chars); optional `simulationRunId`.
@@ -55,15 +55,15 @@ Expose three read-only endpoints on `finsim-api` under a single canonical `/api/
 
 ### 4. Exact Decimal Strings (`NUMERIC(22, 8)`) and Conservation Invariants
 
-- All monetary quantities serialize as **exact decimal strings** scaled to 8 fractional digits (`BigDecimal.setScale(8).toPlainString()`, matching `NUMERIC(22, 8)` and OpenAPI schema rules), never JSON numbers or floats.
-- Unlike `Money.amount` and `reservedBalance` (which are non-negative `>= 0` and match `^(0|[1-9]\d{0,13})(\.\d{1,8})?$`), materialized `settledBalance` and `availableBalance` may be negative (for example `FIXTURE_EQUITY:OPENING_BALANCE` or unseeded debit mirror accounts) and therefore use a dedicated signed 8-decimal string schema `LedgerSignedAmount` (`^-?(0|[1-9]\d{0,13})(\.\d{1,8})?$`).
+- All monetary quantities serialize as **exact decimal strings** scaled to 8 fractional digits (`BigDecimal.setScale(8).toPlainString()`, with `signum() == 0` normalized to `0.00000000`, matching `NUMERIC(22, 8)` and OpenAPI schema rules), never JSON numbers or floats.
+- Unlike non-negative `Money.amount` (`^\d+(\.\d{1,8})?$` in `contract/finsim-v1.openapi.yaml`) and `reservedBalance`, materialized `settledBalance` and `availableBalance` may be negative (for example `FIXTURE_EQUITY:OPENING_BALANCE` or unseeded debit mirror accounts) and therefore use a dedicated signed 8-decimal string schema `LedgerSignedAmount` (`^(0|-?[1-9]\d{0,13})(\.\d{1,8})?$`, excluding `-0.00000000`).
 - Every returned account projection maintains `availableBalance + reservedBalance == settledBalance` and `provenance: "SYNTHETIC"`.
 
 ### 5. Spring Modulith Boundaries and Query Efficiency
 
 - REST controller (`LedgerController`) and scoped exception handler (`LedgerExceptionHandler`) live in `io.github.mhnuk2007.finsim.ledger.web` and depend strictly on `LedgerService` in `io.github.mhnuk2007.finsim.ledger`. All repositories remain package-scoped inside `io.github.mhnuk2007.finsim.ledger.internal`, preserving `ModularityTests` and `ArchitectureRulesTests` (`repositoriesLiveInInternalPackages` and `noFloatingPointInLedger`).
 - Paginated queries execute filtering, ordering, `LIMIT`/`OFFSET`, and total counts in PostgreSQL and batch-fetch postings/accounts (`IN (...)` or `JOIN FETCH` equivalents) so responses execute in constant query count without N+1 queries.
-- The implementation PR for `#172` will also fold in the non-blocking PR `#258` review note to drop `@Transactional` on `LedgerService.reverseEntry` (and add `DataIntegrityViolationException` idempotent replay handling to `captureHold` where applicable).
+- The implementation PR for `#172` will also fold in the PR `#258` / `#260` review follow-ups: drop `@Transactional` on `LedgerService.reverseEntry` (so `postEntry`'s `DataIntegrityViolationException` catch owns the transaction boundary), wrap `captureHold` with `TransactionOperations` + `DataIntegrityViolationException` replay handling, and tighten `LedgerService.listEntriesForTransaction` from `OrderByCreatedAtAsc` to `OrderByCreatedAtAscIdAsc`.
 
 ## Alternatives considered
 
@@ -78,7 +78,7 @@ Expose three read-only endpoints on `finsim-api` under a single canonical `/api/
 
 - **Easier:** Unblocks `#172` implementation cleanly and provides the exact HTTP contract needed by Web Cockpit Issue `#211` (live balances & ledger inspector) and CLI/end-to-end financial audit assertions, with run-scoped lineage ready for `#32` and signed hold-aware balances ready for `#204`.
 - **Harder / riskier:** Querying statements across `(institutionId, accountReference)` spanning multiple currencies joins `journal_postings` to `accounts` and `journal_entries`; proper composite indexes and batch lookups must be verified under PostgreSQL 17 integration tests to prevent N+1 regressions.
-- **Migration / docs:** No Flyway schema migration is needed beyond `V9__double_entry_ledger.sql` (unless test-driven indexing suggests an additive non-breaking index). Implementation PR for `#172` will update `contract/finsim-v1.openapi.yaml`, `OpenApiDocumentationTests`, `docs/api-catalogue.md` (if `#174` is merged), `docs/architecture/ledger.md`, and `docs/roadmap.md`.
+- **Migration / docs:** No Flyway schema migration is needed beyond `V9__double_entry_ledger.sql` (unless test-driven indexing suggests an additive non-breaking index). Implementation PR for `#172` will update `contract/finsim-v1.openapi.yaml`, `OpenApiDocumentationTests`, [docs/api-catalogue.md](../api-catalogue.md), [docs/architecture/ledger.md](../architecture/ledger.md), and [docs/roadmap.md](../roadmap.md).
 - **Locked rules touched:** Preserves Locked Rules 5, 6, 7, and 9 (`Every posted journal balances`, `Finality is monotonic and append-only`, `Conservation invariants hold`, `Everything simulated is labeled SYNTHETIC`) and `CONTRIBUTING.md` exact-decimal / Spring Modulith standards. Leaves `/finsim/v1/*` participant endpoints unchanged.
 
 ## Verification
