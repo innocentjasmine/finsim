@@ -30,6 +30,8 @@ import io.github.mhnuk2007.finsim.ledger.internal.JournalPostingRepository;
 import io.github.mhnuk2007.finsim.ledger.internal.JournalPostingRepository.AccountPostingAggregate;
 import io.github.mhnuk2007.finsim.sim.VirtualClock;
 import java.math.BigDecimal;
+import java.sql.PreparedStatement;
+import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -46,6 +48,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
@@ -79,6 +82,7 @@ public class LedgerService {
   private final VirtualClock virtualClock;
   private final Clock wallClock;
   private final TransactionOperations transactionOperations;
+  private final JdbcTemplate jdbcTemplate;
 
   @Autowired
   public LedgerService(
@@ -87,7 +91,8 @@ public class LedgerService {
       JournalPostingRepository journalPostingRepository,
       VirtualClock virtualClock,
       Clock wallClock,
-      PlatformTransactionManager transactionManager) {
+      PlatformTransactionManager transactionManager,
+      JdbcTemplate jdbcTemplate) {
     this.accountRepository = accountRepository;
     this.journalEntryRepository = journalEntryRepository;
     this.journalPostingRepository = journalPostingRepository;
@@ -97,6 +102,24 @@ public class LedgerService {
         transactionManager != null
             ? new TransactionTemplate(transactionManager)
             : TransactionOperations.withoutTransaction();
+    this.jdbcTemplate = jdbcTemplate;
+  }
+
+  public LedgerService(
+      AccountRepository accountRepository,
+      JournalEntryRepository journalEntryRepository,
+      JournalPostingRepository journalPostingRepository,
+      VirtualClock virtualClock,
+      Clock wallClock,
+      PlatformTransactionManager transactionManager) {
+    this(
+        accountRepository,
+        journalEntryRepository,
+        journalPostingRepository,
+        virtualClock,
+        wallClock,
+        transactionManager,
+        null);
   }
 
   private record AccountKey(String institutionId, String accountReference, String currency)
@@ -556,6 +579,27 @@ public class LedgerService {
 
   private Map<AccountKey, AccountEntity> ensureAndLockAccounts(
       String runId, Set<AccountKey> sortedKeys, Instant now) {
+    if (jdbcTemplate != null && sortedKeys.size() > 1) {
+      batchInsertAccountsIfAbsent(runId, sortedKeys, now);
+      Map<AccountKey, AccountEntity> existingByKey = new LinkedHashMap<>();
+      for (AccountEntity entity : accountRepository.findAllForUpdateBySimulationRunId(runId)) {
+        existingByKey.put(
+            new AccountKey(
+                entity.getInstitutionId(), entity.getAccountReference(), entity.getCurrency()),
+            entity);
+      }
+      Map<AccountKey, AccountEntity> locked = new LinkedHashMap<>(sortedKeys.size());
+      for (AccountKey key : sortedKeys) {
+        AccountEntity entity = existingByKey.get(key);
+        if (entity == null) {
+          throw new IllegalStateException(
+              "Account missing after batch insertIfAbsent: " + key.toRef());
+        }
+        locked.put(key, entity);
+      }
+      return locked;
+    }
+
     for (AccountKey key : sortedKeys) {
       accountRepository.insertIfAbsent(
           UUID.randomUUID().toString(),
@@ -577,6 +621,43 @@ public class LedgerService {
       locked.put(key, entity);
     }
     return locked;
+  }
+
+  private void batchInsertAccountsIfAbsent(String runId, Set<AccountKey> sortedKeys, Instant now) {
+    int count = sortedKeys.size();
+    String[] ids = new String[count];
+    String[] insts = new String[count];
+    String[] refs = new String[count];
+    String[] curs = new String[count];
+    int idx = 0;
+    for (AccountKey key : sortedKeys) {
+      ids[idx] = UUID.randomUUID().toString();
+      insts[idx] = key.institutionId();
+      refs[idx] = key.accountReference();
+      curs[idx] = key.currency();
+      idx++;
+    }
+    Timestamp ts = Timestamp.from(now);
+    jdbcTemplate.update(
+        con -> {
+          PreparedStatement ps =
+              con.prepareStatement(
+                  "INSERT INTO accounts (id, simulation_run_id, institution_id, account_reference,"
+                      + " currency, settled_balance, reserved_balance, provenance, version,"
+                      + " created_at, updated_at) "
+                      + "SELECT u.id, ?, u.inst, u.ref, u.cur, 0.00000000, 0.00000000,"
+                      + " 'SYNTHETIC', 0, ?, ? "
+                      + "FROM unnest(?::text[], ?::text[], ?::text[], ?::text[]) AS u(id, inst, ref, cur) "
+                      + "ON CONFLICT (simulation_run_id, institution_id, account_reference, currency) DO NOTHING");
+          ps.setString(1, runId);
+          ps.setTimestamp(2, ts);
+          ps.setTimestamp(3, ts);
+          ps.setArray(4, con.createArrayOf("text", ids));
+          ps.setArray(5, con.createArrayOf("text", insts));
+          ps.setArray(6, con.createArrayOf("text", refs));
+          ps.setArray(7, con.createArrayOf("text", curs));
+          return ps;
+        });
   }
 
   private JournalEntryView persistBalancedEntry(

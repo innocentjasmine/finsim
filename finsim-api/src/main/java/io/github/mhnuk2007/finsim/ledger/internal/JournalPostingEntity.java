@@ -9,11 +9,15 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
+import jakarta.persistence.PostLoad;
+import jakarta.persistence.PostPersist;
 import jakarta.persistence.Table;
+import jakarta.persistence.Transient;
 import jakarta.persistence.UniqueConstraint;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.Objects;
+import org.springframework.data.domain.Persistable;
 
 /** Append-only journal posting leg (never updated or deleted). */
 @Entity
@@ -23,7 +27,7 @@ import java.util.Objects;
         @UniqueConstraint(
             name = "uk_posting_sequence",
             columnNames = {"journal_entry_id", "sequence_num"}))
-public class JournalPostingEntity {
+public class JournalPostingEntity implements Persistable<String> {
 
   @Id
   @Column(name = "id", length = 64)
@@ -57,6 +61,8 @@ public class JournalPostingEntity {
   @Column(name = "created_at", nullable = false, updatable = false)
   private Instant createdAt;
 
+  @Transient private boolean isNew;
+
   protected JournalPostingEntity() {}
 
   public static JournalPostingEntity of(
@@ -66,6 +72,7 @@ public class JournalPostingEntity {
       String accountId,
       Instant createdAt) {
     JournalPostingEntity entity = new JournalPostingEntity();
+    entity.isNew = true;
     entity.id = posting.id();
     entity.simulationRunId = Objects.requireNonNull(simulationRunId, "simulationRunId");
     entity.journalEntryId = Objects.requireNonNull(journalEntryId, "journalEntryId");
@@ -79,6 +86,18 @@ public class JournalPostingEntity {
     return entity;
   }
 
+  @PostLoad
+  @PostPersist
+  void markNotNew() {
+    this.isNew = false;
+  }
+
+  @Override
+  public boolean isNew() {
+    return isNew;
+  }
+
+  @Override
   public String getId() {
     return id;
   }

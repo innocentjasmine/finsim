@@ -7,10 +7,14 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
+import jakarta.persistence.PostLoad;
+import jakarta.persistence.PostPersist;
 import jakarta.persistence.Table;
+import jakarta.persistence.Transient;
 import jakarta.persistence.UniqueConstraint;
 import java.time.Instant;
 import java.util.Objects;
+import org.springframework.data.domain.Persistable;
 
 /** Append-only journal entry header (never updated or deleted). */
 @Entity
@@ -20,7 +24,7 @@ import java.util.Objects;
         @UniqueConstraint(
             name = "uk_journal_entries_run_idempotency",
             columnNames = {"simulation_run_id", "idempotency_key"}))
-public class JournalEntryEntity {
+public class JournalEntryEntity implements Persistable<String> {
 
   @Id
   @Column(name = "id", length = 64)
@@ -57,10 +61,13 @@ public class JournalEntryEntity {
   @Column(name = "provenance", nullable = false, length = 32)
   private String provenance;
 
+  @Transient private boolean isNew;
+
   protected JournalEntryEntity() {}
 
   public static JournalEntryEntity from(JournalEntry entry, Instant createdAt) {
     JournalEntryEntity entity = new JournalEntryEntity();
+    entity.isNew = true;
     entity.id = entry.id();
     entity.simulationRunId = entry.simulationRunId();
     entity.transactionId = entry.transactionId();
@@ -75,6 +82,18 @@ public class JournalEntryEntity {
     return entity;
   }
 
+  @PostLoad
+  @PostPersist
+  void markNotNew() {
+    this.isNew = false;
+  }
+
+  @Override
+  public boolean isNew() {
+    return isNew;
+  }
+
+  @Override
   public String getId() {
     return id;
   }

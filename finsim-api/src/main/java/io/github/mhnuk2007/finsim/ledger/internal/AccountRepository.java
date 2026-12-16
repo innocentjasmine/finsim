@@ -49,4 +49,10 @@ public interface AccountRepository extends JpaRepository<AccountEntity, String> 
 
   List<AccountEntity> findBySimulationRunIdOrderByInstitutionIdAscAccountReferenceAscCurrencyAsc(
       String simulationRunId);
+
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @Query(
+      "SELECT a FROM AccountEntity a WHERE a.simulationRunId = :runId "
+          + "ORDER BY a.institutionId ASC, a.accountReference ASC, a.currency ASC")
+  List<AccountEntity> findAllForUpdateBySimulationRunId(@Param("runId") String runId);
 }
