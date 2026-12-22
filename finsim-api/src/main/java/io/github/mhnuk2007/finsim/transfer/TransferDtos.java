@@ -36,7 +36,10 @@ public final class TransferDtos {
       MoneyDto money,
       String reference,
       List<StageEntryDto> stageHistory,
-      String provenance) {
+      String provenance,
+      String networkId,
+      Instant createdAt,
+      Instant updatedAt) {
 
     public static TransferResponse from(Transfer transfer) {
       return new TransferResponse(
@@ -54,9 +57,51 @@ public final class TransferDtos {
               transfer.getMoney().amount().toPlainString(), transfer.getMoney().currency()),
           transfer.getReference(),
           transfer.getStageHistory().stream().map(StageEntryDto::from).toList(),
-          transfer.getProvenance().name());
+          transfer.getProvenance().name(),
+          transfer.getNetworkId(),
+          transfer.getCreatedAt(),
+          transfer.getUpdatedAt());
     }
   }
+
+  public record TransferSummary(
+      String transactionId,
+      String state,
+      String currentStage,
+      String reasonCode,
+      String emittedBy,
+      String pendingAction,
+      boolean needsManualReview,
+      AccountRefDto from,
+      AccountRefDto to,
+      MoneyDto money,
+      String reference,
+      String provenance,
+      String networkId,
+      Instant createdAt,
+      Instant updatedAt) {
+    public static TransferSummary from(
+        io.github.mhnuk2007.finsim.transfer.internal.TransferEntity e) {
+      return new TransferSummary(
+          e.getId(),
+          e.getState().name(),
+          e.getCurrentStage(),
+          e.getReasonCode(),
+          e.getEmittedBy() == null ? null : e.getEmittedBy().name(),
+          e.getPendingAction() == null ? "NONE" : e.getPendingAction().name(),
+          e.isNeedsManualReview(),
+          new AccountRefDto(e.getFromInstitution(), e.getFromAccount()),
+          new AccountRefDto(e.getToInstitution(), e.getToAccount()),
+          new MoneyDto(e.getAmount().toPlainString(), e.getCurrency()),
+          e.getReference(),
+          e.getProvenance(),
+          e.getNetworkId(),
+          e.getCreatedAt(),
+          e.getUpdatedAt());
+    }
+  }
+
+  public record TransferPage(List<TransferSummary> items, long total, int limit, int offset) {}
 
   @JsonInclude(JsonInclude.Include.NON_NULL)
   public record TraceEventDto(

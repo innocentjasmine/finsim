@@ -21,6 +21,7 @@ const { api, showToast } = vi.hoisted(() => ({
     registerInstitution: vi.fn(),
     resolveTransfer: vi.fn(),
     getTrace: vi.fn(),
+    listTransfers: vi.fn(),
   },
   showToast: vi.fn(),
 }));
@@ -74,6 +75,7 @@ const transfer: TransferResponse = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  api.listTransfers.mockResolvedValue({ items: [], total: 0, limit: 25, offset: 0 });
   api.listFaults.mockResolvedValue([timeoutFault, delayFault, duplicateFault]);
   api.listInstitutions.mockResolvedValue([]);
   api.clearFaults.mockResolvedValue(undefined);
@@ -178,7 +180,7 @@ describe("Cockpit fault, trace, and network regressions", () => {
     renderWithProviders(
       <TracesView
         mode="live"
-        history={[transfer]}
+        networkId="sandbox"
         selected={transfer}
         onSelect={vi.fn()}
         onUpdate={vi.fn()}

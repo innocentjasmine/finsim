@@ -16,6 +16,24 @@ describe("demoEngine (ADR 0001 invariants & Presets)", () => {
     resetDemoEngine();
   });
 
+  it("lists filtered transfer summaries with pagination", () => {
+    const request = {
+      from: { institutionId: "bank-a", accountReference: "ACC-1" },
+      to: { institutionId: "bank-b", accountReference: "ACC-2" },
+      money: { amount: "1.00", currency: "USD" },
+      reference: "HISTORY",
+    };
+    demoEngine.createTransfer("sandbox", "history-key-001", request);
+    demoEngine.createTransfer("sandbox", "history-key-002", request);
+    const page = demoEngine.listTransfers({ networkId: "sandbox", institutionId: "bank-b", limit: 1, offset: 1 });
+    expect(page.total).toBe(2);
+    expect(page.items).toHaveLength(1);
+    expect(page.items[0]).toMatchObject({ networkId: "sandbox", state: "COMPLETED" });
+    expect(page.items[0].createdAt).toBeTruthy();
+    expect(page.items[0]).not.toHaveProperty("stageHistory");
+    expect(demoEngine.listTransfers({ networkId: "other" }).total).toBe(0);
+  });
+
   it("conserves total balance on a normal transfer", () => {
     const before = Object.values(getDemoBalances()).reduce((a, b) => a + b, 0);
 

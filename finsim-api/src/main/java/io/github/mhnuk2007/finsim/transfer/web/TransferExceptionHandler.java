@@ -19,6 +19,13 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 @RestControllerAdvice(basePackageClasses = TransferController.class)
 public class TransferExceptionHandler {
 
+  @ExceptionHandler(
+      org.springframework.web.method.annotation.MethodArgumentTypeMismatchException.class)
+  public ResponseEntity<ErrorResponse> handleTypeMismatch(Exception ex) {
+    return ResponseEntity.badRequest()
+        .body(new ErrorResponse(ApiErrorCode.INVALID_REQUEST.code(), "Invalid query parameter."));
+  }
+
   @ExceptionHandler(MissingIdempotencyKeyException.class)
   public ResponseEntity<ErrorResponse> handleMissingIdempotencyKey(
       MissingIdempotencyKeyException ex) {

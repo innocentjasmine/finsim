@@ -13,6 +13,8 @@ import type {
   RegisterInstitutionRequest,
   TraceResponse,
   TransferResponse,
+  TransferPage,
+  TransferListOptions,
   VirtualClockState,
 } from "./types";
 
@@ -317,6 +319,17 @@ export function createFinSimApi(
               body: JSON.stringify(body),
             },
           );
+    },
+
+    listTransfers(options: TransferListOptions = {}): Promise<TransferPage> {
+      const params = new URLSearchParams();
+      Object.entries(options).forEach(([key, value]) => {
+        if (value !== undefined) params.set(key, String(value));
+      });
+      const query = params.toString();
+      return isDemo
+        ? wrapDemo(() => demoEngine.listTransfers(options))
+        : requestJson<TransferPage>(`/api/v1/transfers${query ? `?${query}` : ""}`);
     },
 
     getTransfer(transactionId: string): Promise<TransferResponse> {

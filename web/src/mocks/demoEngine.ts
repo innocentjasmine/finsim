@@ -14,6 +14,8 @@ import type {
   TraceEventDto,
   TraceResponse,
   TransferResponse,
+  TransferListOptions,
+  TransferPage,
   VirtualClockState,
 } from "@/api/types";
 import { parsePositiveIsoDurationMs } from "@/components/clock/virtualClockUtils";
@@ -856,6 +858,7 @@ function reverseAppliedDebitAndReject(
     state.pendingRejectionReasons.set(txId, reasonCode);
     const updated: TransferResponse = {
       ...transfer,
+      updatedAt: new Date().toISOString(),
       state: "UNKNOWN",
       currentStage: "REVERSAL",
       reasonCode: null,
@@ -872,6 +875,7 @@ function reverseAppliedDebitAndReject(
         },
       ],
     };
+    updated.updatedAt = new Date().toISOString();
     state.transfers.set(txId, updated);
     state.traces.set(txId, events);
     return updated;
@@ -915,6 +919,7 @@ function reverseAppliedDebitAndReject(
         },
       ],
     };
+    updated.updatedAt = new Date().toISOString();
     state.transfers.set(txId, updated);
     state.traces.set(txId, events);
     return updated;
@@ -968,6 +973,7 @@ function reverseAppliedDebitAndReject(
         },
       ],
     };
+    updated.updatedAt = new Date().toISOString();
     state.transfers.set(txId, updated);
     state.traces.set(txId, events);
     return updated;
@@ -1001,6 +1007,7 @@ function reverseAppliedDebitAndReject(
   state.pendingRejectionReasons.delete(txId);
   const updated: TransferResponse = {
     ...transfer,
+      updatedAt: new Date().toISOString(),
     state: "REJECTED",
     currentStage: "REVERSAL",
     reasonCode,
@@ -1017,6 +1024,7 @@ function reverseAppliedDebitAndReject(
       },
     ],
   };
+  updated.updatedAt = new Date().toISOString();
   state.transfers.set(txId, updated);
   state.traces.set(txId, events);
   return updated;
@@ -1059,6 +1067,7 @@ function finalizeTransferRejected(
       },
     ],
   };
+  updated.updatedAt = new Date().toISOString();
   state.transfers.set(transactionId, updated);
   return updated;
 }
@@ -1096,6 +1105,7 @@ function finalizeTransferCompleted(
       },
     ],
   };
+  updated.updatedAt = new Date().toISOString();
   state.transfers.set(transactionId, updated);
   return updated;
 }
@@ -1142,6 +1152,7 @@ function resolvePendingReversal(
         },
       ],
     };
+    updated.updatedAt = new Date().toISOString();
     state.transfers.set(transactionId, updated);
     return updated;
   }
@@ -1591,6 +1602,7 @@ export const demoEngine = {
         details: `Timeout calling ${req.from.institutionId}; reconciliation required`,
       });
       const transfer: TransferResponse = {
+        networkId, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
         transactionId: txId,
         state: "UNKNOWN",
         currentStage: "DEBIT_LEG",
@@ -1641,6 +1653,7 @@ export const demoEngine = {
         details: `Source rejected debit with ${debitCheck.reasonCode}: ${debitCheck.message}`,
       });
       const transfer: TransferResponse = {
+        networkId, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
         transactionId: txId,
         state: "REJECTED",
         currentStage: "DEBIT_LEG",
@@ -1759,6 +1772,7 @@ export const demoEngine = {
           : `Timeout calling ${req.to.institutionId}; debit applied, credit outcome unknown (ADR 0001)`,
       });
       const transfer: TransferResponse = {
+        networkId, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
         transactionId: txId,
         state: "UNKNOWN",
         currentStage: "CREDIT_LEG",
@@ -1802,6 +1816,7 @@ export const demoEngine = {
         details: `Destination rejected credit with ${creditCheck.reasonCode}: ${creditCheck.message}`,
       });
       const baseTransfer: TransferResponse = {
+        networkId, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
         transactionId: txId,
         state: "IN_PROGRESS",
         currentStage: "CREDIT_LEG",
@@ -1871,6 +1886,7 @@ export const demoEngine = {
     });
 
     const transfer: TransferResponse = {
+      networkId, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
       transactionId: txId,
       state: "COMPLETED",
       currentStage: "COMPLETION",
@@ -1889,6 +1905,27 @@ export const demoEngine = {
     state.traces.set(txId, events);
     state.idempotencyIndex.set(idempotencyKey, { fingerprint, transactionId: txId });
     return transfer;
+  },
+
+  listTransfers(options: TransferListOptions = {}): TransferPage {
+    const { networkId, state: transferState, institutionId, simulationRunId, limit = 25, offset = 0 } = options;
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100 || !Number.isInteger(offset) || offset < 0) {
+      throw new DemoApiError(400, "INVALID_REQUEST", "Invalid pagination bounds.");
+    }
+    if (simulationRunId !== undefined && (!simulationRunId.trim() || simulationRunId.length > 64)) {
+      throw new DemoApiError(400, "INVALID_REQUEST", "Invalid simulationRunId.");
+    }
+    const matches = Array.from(state.transfers.values())
+      .filter((tx) => (!simulationRunId || simulationRunId === "default-run")
+        && (!networkId?.trim() || tx.networkId === networkId.trim())
+        && (!transferState || tx.state === transferState)
+        && (!institutionId?.trim() || tx.from.institutionId === institutionId.trim() || tx.to.institutionId === institutionId.trim()))
+      .sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? "")
+        || b.transactionId.localeCompare(a.transactionId));
+    return {
+      items: matches.slice(offset, offset + limit).map(({ stageHistory: _stages, ...summary }) => summary),
+      total: matches.length, limit, offset,
+    };
   },
 
   getTransfer(transactionId: string): TransferResponse {
@@ -2011,6 +2048,7 @@ export const demoEngine = {
           },
         ],
       };
+      updated.updatedAt = new Date().toISOString();
       state.transfers.set(transactionId, updated);
       return updated;
     }
@@ -2111,6 +2149,7 @@ export const demoEngine = {
           },
         ],
       };
+      updated.updatedAt = new Date().toISOString();
       state.transfers.set(transactionId, updated);
       return updated;
     }
@@ -2141,6 +2180,7 @@ export const demoEngine = {
           },
         ],
       };
+      updated.updatedAt = new Date().toISOString();
       state.transfers.set(transactionId, updated);
       return updated;
     }

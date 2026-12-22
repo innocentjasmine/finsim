@@ -21,6 +21,31 @@ class DatabaseMigrationTests {
   @Autowired private DataSource dataSource;
 
   @Test
+  void transferHistoryIndexesIncludeRunAndStableOrdering() throws Exception {
+    try (Connection connection = dataSource.getConnection();
+        var statement =
+            connection.prepareStatement(
+                "SELECT indexname, indexdef FROM pg_indexes WHERE tablename = 'transfers'"
+                    + " AND indexname IN ('idx_transfers_run_history', 'idx_transfers_run_network_state_history')")) {
+      List<String> definitions = new ArrayList<>();
+      try (ResultSet rows = statement.executeQuery()) {
+        while (rows.next()) {
+          definitions.add(rows.getString("indexdef"));
+        }
+      }
+      assertThat(definitions).hasSize(2);
+      assertThat(definitions)
+          .anyMatch(
+              definition -> definition.contains("(simulation_run_id, created_at DESC, id DESC)"));
+      assertThat(definitions)
+          .anyMatch(
+              definition ->
+                  definition.contains(
+                      "(simulation_run_id, network_id, state, created_at DESC, id DESC)"));
+    }
+  }
+
+  @Test
   @DisplayName("Flyway migrations run and create baseline tables with common columns")
   void flywayMigrationsCreateBaselineTables() throws Exception {
     try (Connection connection = dataSource.getConnection()) {

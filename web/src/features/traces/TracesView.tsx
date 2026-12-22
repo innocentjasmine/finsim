@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Search, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { Search, RefreshCw } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { getStoredOperatorToken } from "@/api/client";
 import { useFinSimApi } from "@/api/FinSimApiContext";
 import { formatMutationError, isOperatorGuardError } from "@/api/readOnlyGuard";
@@ -13,21 +13,29 @@ import { cn, formatMoney } from "@/lib/utils";
 
 interface TracesViewProps {
   mode: ConnectionMode;
-  history: TransferResponse[];
+  networkId: string;
   selected: TransferResponse | null;
   onSelect: (tx: TransferResponse) => void;
   onUpdate: (tx: TransferResponse) => void;
-  onClearHistory?: () => void;
+
   onOpenLiveAuth?: () => void;
 }
 
+interface ResolveScope {
+  mode: ConnectionMode;
+  apiBaseUrl: string;
+}
+
+const historyButtonClass =
+  "inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800";
+
 export function TracesView({
   mode: propMode,
-  history,
+  networkId,
   selected,
   onSelect,
   onUpdate,
-  onClearHistory,
+
   onOpenLiveAuth,
 }: TracesViewProps) {
   const { api, mode, apiBaseUrl } = useFinSimApi(propMode);
@@ -40,6 +48,41 @@ export function TracesView({
     isAuthGuard: boolean;
   } | null>(null);
 
+  const [offset, setOffset] = useState(0);
+  useEffect(() => setOffset(0), [mode, apiBaseUrl, networkId]);
+  const selectionRequest = useRef(0);
+  const resolveScope = useRef<ResolveScope | null>(null);
+  useLayoutEffect(() => {
+    resolveScope.current = { mode, apiBaseUrl };
+    return () => {
+      resolveScope.current = null;
+      selectionRequest.current += 1;
+    };
+  }, [mode, apiBaseUrl, networkId]);
+  const selectedId = selected?.transactionId;
+  const activeTransferId = useRef(selectedId);
+  useLayoutEffect(() => {
+    activeTransferId.current = selectedId;
+    setResolveErrorState(null);
+  }, [selectedId, mode, apiBaseUrl, networkId]);
+  const historyQuery = useQuery({
+    queryKey: ["transfers", mode, apiBaseUrl, networkId, offset],
+    queryFn: () => api.listTransfers({ networkId, limit: 25, offset }),
+  });
+  const history = historyQuery.data?.items ?? [];
+  const selectTransfer = async (id: string) => {
+    const request = ++selectionRequest.current;
+    setLookupError(null);
+    try {
+      const transfer = await api.getTransfer(id);
+      if (request === selectionRequest.current) onSelect(transfer);
+    } catch (err) {
+      if (request === selectionRequest.current) {
+        setLookupError(err instanceof Error ? err.message : "Transfer not found");
+      }
+    }
+  };
+
   const traceQuery = useQuery({
     queryKey: ["trace", mode, apiBaseUrl, selected?.transactionId, selected?.state],
     queryFn: () => api.getTrace(selected!.transactionId),
@@ -47,13 +90,17 @@ export function TracesView({
   });
 
   const resolveMutation = useMutation({
-    mutationFn: (id: string) => api.resolveTransfer(id),
-    onSuccess: (tx) => {
-      setResolveErrorState(null);
-      onUpdate(tx);
-      queryClient.invalidateQueries({ queryKey: ["trace", mode, apiBaseUrl] });
+    mutationFn: ({ id }: { id: string; scope: ResolveScope }) => api.resolveTransfer(id),
+    onSuccess: (tx, { id, scope }) => {
+      if (resolveScope.current === scope && activeTransferId.current === id && tx.transactionId === id) {
+        setResolveErrorState(null);
+        onUpdate(tx);
+      }
+      queryClient.invalidateQueries({ queryKey: ["transfers"] });
+      queryClient.invalidateQueries({ queryKey: ["trace", scope.mode, scope.apiBaseUrl, id] });
     },
-    onError: (err) => {
+    onError: (err, { id, scope }) => {
+      if (resolveScope.current !== scope || activeTransferId.current !== id) return;
       const isAuthGuard = isOperatorGuardError(err);
       const msg = formatMutationError(
         err,
@@ -65,17 +112,10 @@ export function TracesView({
     },
   });
 
-  const handleLookup = async (e: React.FormEvent) => {
+  const handleLookup = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!lookupId.trim()) return;
-    setLookupError(null);
-    try {
-      const tx = await api.getTransfer(lookupId.trim());
-      onUpdate(tx);
-      onSelect(tx);
-    } catch (err) {
-      setLookupError(err instanceof Error ? err.message : "Transfer not found");
-    }
+    const id = lookupId.trim();
+    if (id) void selectTransfer(id);
   };
 
   return (
@@ -85,17 +125,15 @@ export function TracesView({
           <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
             Transfers & Lookup
           </h2>
-          {history.length > 0 && onClearHistory && (
-            <button
-              type="button"
-              onClick={onClearHistory}
-              className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-500 transition hover:bg-slate-100 hover:text-slate-700 dark:border-slate-700 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-              title="Clear recent transfer list"
-            >
-              <Trash2 className="h-3 w-3" />
-              Clear
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => historyQuery.refetch()}
+            disabled={historyQuery.isFetching}
+            aria-label="Refresh transfers"
+            className={historyButtonClass}
+          >
+            <RefreshCw className="h-3 w-3" /> Refresh
+          </button>
         </div>
 
         <form onSubmit={handleLookup} className="flex gap-2">
@@ -122,7 +160,23 @@ export function TracesView({
         )}
 
         <div className="divide-y divide-slate-100 dark:divide-slate-800">
-          {history.length === 0 ? (
+          {historyQuery.isLoading ? (
+            <p role="status" className="py-6 text-center text-xs text-slate-600 dark:text-slate-400">
+              Loading transfers…
+            </p>
+          ) : historyQuery.isError ? (
+            <div className="flex items-center justify-between gap-2 py-3 text-xs text-slate-600 dark:text-slate-400">
+              <p role="alert">Could not load transfers.</p>
+              <button
+                type="button"
+                onClick={() => historyQuery.refetch()}
+                disabled={historyQuery.isFetching}
+                className={historyButtonClass}
+              >
+                Retry
+              </button>
+            </div>
+          ) : history.length === 0 ? (
             <p className="py-6 text-center text-xs text-slate-600 dark:text-slate-400">
               No transfers recorded yet. Execute one in Workbench or look up a transactionId above.
             </p>
@@ -131,7 +185,7 @@ export function TracesView({
               <button
                 key={tx.transactionId}
                 type="button"
-                onClick={() => onSelect(tx)}
+                onClick={() => selectTransfer(tx.transactionId)}
                 className={cn(
                   "flex w-full flex-col gap-1 py-2.5 px-2 text-left transition rounded-lg",
                   selected?.transactionId === tx.transactionId
@@ -157,6 +211,25 @@ export function TracesView({
             ))
           )}
         </div>
+        <div className="flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400">
+          <button
+            type="button"
+            disabled={offset === 0}
+            onClick={() => setOffset(Math.max(0, offset - 25))}
+            className={historyButtonClass}
+          >
+            Previous
+          </button>
+          <span>{historyQuery.data?.total ?? 0} transfers</span>
+          <button
+            type="button"
+            disabled={!historyQuery.data || offset + 25 >= historyQuery.data.total}
+            onClick={() => setOffset(offset + 25)}
+            className={historyButtonClass}
+          >
+            Next
+          </button>
+        </div>
       </div>
 
       <div className="space-y-3 lg:col-span-2">
@@ -180,7 +253,10 @@ export function TracesView({
               mode={mode}
               transfer={selected}
               trace={traceQuery.data}
-              onResolve={(id) => resolveMutation.mutate(id)}
+              onResolve={(id) => {
+                const scope = resolveScope.current;
+                if (scope) resolveMutation.mutate({ id, scope });
+              }}
               resolving={resolveMutation.isPending}
             />
           </>

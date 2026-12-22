@@ -29,10 +29,44 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class TransferService {
+
+  @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+  public TransferDtos.TransferPage listTransfers(
+      String networkId,
+      String state,
+      String institutionId,
+      String simulationRunId,
+      int limit,
+      int offset) {
+    if (limit < 1 || limit > 100 || offset < 0) {
+      throw new IllegalArgumentException("Invalid pagination bounds.");
+    }
+    if (simulationRunId != null && (simulationRunId.isBlank() || simulationRunId.length() > 64)) {
+      throw new IllegalArgumentException("Invalid simulationRunId.");
+    }
+    String runId =
+        simulationRunId == null
+            ? SimulationRunContext.resolveRunId(runContext)
+            : simulationRunId.trim();
+    String network = networkId == null || networkId.isBlank() ? null : networkId.trim();
+    String institution =
+        institutionId == null || institutionId.isBlank() ? null : institutionId.trim();
+    String transferState =
+        state == null || state.isBlank() ? null : TransferState.valueOf(state.trim()).name();
+    long total = transferRepository.countPage(runId, network, transferState, institution);
+    var items =
+        transferRepository
+            .listPage(runId, network, transferState, institution, limit, offset)
+            .stream()
+            .map(TransferDtos.TransferSummary::from)
+            .toList();
+    return new TransferDtos.TransferPage(items, total, limit, offset);
+  }
 
   private static final Pattern CURRENCY_PATTERN = Pattern.compile("^[A-Z]{3}$");
   private static final Pattern AMOUNT_PATTERN = Pattern.compile("^\\d+(\\.\\d{1,8})?$");

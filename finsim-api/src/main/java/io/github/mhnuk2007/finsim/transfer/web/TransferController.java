@@ -1,6 +1,7 @@
 package io.github.mhnuk2007.finsim.transfer.web;
 
 import io.github.mhnuk2007.finsim.core.Transfer;
+import io.github.mhnuk2007.finsim.transfer.TransferDtos;
 import io.github.mhnuk2007.finsim.transfer.TransferDtos.CreateTransferRequest;
 import io.github.mhnuk2007.finsim.transfer.TransferDtos.TraceResponse;
 import io.github.mhnuk2007.finsim.transfer.TransferDtos.TransferResponse;
@@ -16,11 +17,25 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @Tag(name = "Transfers", description = "Transfer orchestration across institutions")
 public class TransferController {
+
+  @GetMapping("/api/v1/transfers")
+  @Operation(summary = "List transfers", description = "Lists transfers for a simulation run")
+  public TransferDtos.TransferPage listTransfers(
+      @RequestParam(required = false) String networkId,
+      @RequestParam(required = false) String state,
+      @RequestParam(required = false) String institutionId,
+      @RequestParam(required = false) String simulationRunId,
+      @RequestParam(defaultValue = "25") int limit,
+      @RequestParam(defaultValue = "0") int offset) {
+    return transferService.listTransfers(
+        networkId, state, institutionId, simulationRunId, limit, offset);
+  }
 
   private final TransferService transferService;
 

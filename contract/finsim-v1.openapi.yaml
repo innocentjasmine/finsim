@@ -339,6 +339,31 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
 
+  /api/v1/transfers:
+    get:
+      tags: [Network API]
+      operationId: listTransfers
+      summary: List transfers for a simulation run.
+      description: Returns a page of transfer summaries ordered by creation time and identifier descending. Defaults to the active simulation run.
+      parameters:
+        - { name: networkId, in: query, schema: { type: string }, description: Filter by network. }
+        - { name: state, in: query, schema: { $ref: "#/components/schemas/TransferState" }, description: Filter by state. }
+        - { name: institutionId, in: query, schema: { type: string }, description: Match either institution. }
+        - { name: simulationRunId, in: query, schema: { type: string, minLength: 1, maxLength: 64 }, description: Defaults to the active run. }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 25 } }
+        - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+      responses:
+        "200":
+          description: Transfers ordered by creation time and identifier descending.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TransferPage" }
+        "400":
+          description: Invalid query parameters.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
   /api/v1/transfers/{transactionId}:
     get:
       tags: [Network API]
@@ -1250,8 +1275,11 @@ components:
 
     Transfer:
       type: object
-      required: [transactionId, state, money, from, to, provenance]
+      required: [transactionId, state, money, from, to, provenance, networkId, createdAt, updatedAt]
       properties:
+        networkId: { type: string }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
         transactionId: { type: string }
         state: { $ref: "#/components/schemas/TransferState" }
         currentStage: { type: string, examples: [credit_destination] }
@@ -1275,6 +1303,45 @@ components:
           type: array
           items: { $ref: "#/components/schemas/StageEntry" }
         provenance: { $ref: "#/components/schemas/Provenance" }
+
+    TransferSummary:
+      type: object
+      required: [transactionId, state, money, from, to, provenance, networkId, createdAt, updatedAt]
+      properties:
+        networkId: { type: string }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        transactionId: { type: string }
+        state: { $ref: "#/components/schemas/TransferState" }
+        currentStage: { type: string, examples: [credit_destination] }
+        reasonCode:
+          type: string
+          description: Rejection reason code when state is REJECTED. Uses ISO 20022 reason codes where one exists.
+          examples: [AC04, AM04, DUPL, FINSIM_TIMEOUT, ROUTING_ERROR]
+        emittedBy: { type: string, enum: [FINSIM, SOURCE, DESTINATION] }
+        pendingAction:
+          type: string
+          enum: [NONE, RETRY_CREDIT, REVERSE_DEBIT, QUERY_DISPENSE, COMPENSATE_UNFULFILLED]
+          description: Populated while the state is UNKNOWN. Tells the caller what resolve will do next. See ADR 0001 and ADR 0002.
+        needsManualReview:
+          type: boolean
+          description: True when automatic resolution cannot proceed (for example the reversal was rejected).
+        from: { $ref: "#/components/schemas/AccountRef" }
+        to: { $ref: "#/components/schemas/AccountRef" }
+        money: { $ref: "#/components/schemas/Money" }
+        reference: { type: string }
+        provenance: { $ref: "#/components/schemas/Provenance" }
+
+    TransferPage:
+      type: object
+      required: [items, total, limit, offset]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/TransferSummary" }
+        total: { type: integer, format: int64, minimum: 0 }
+        limit: { type: integer, minimum: 1, maximum: 100 }
+        offset: { type: integer, minimum: 0 }
 
     StageEntry:
       type: object

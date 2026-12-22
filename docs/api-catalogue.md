@@ -87,6 +87,7 @@ Registration and network administration calls use natural-key idempotency instea
 | Method & Path | Status | HTTP Statuses | Purpose & Notes |
 |---|---|---|---|
 | `POST /api/v1/networks/{networkId}/transfers` | `[Implemented]` | `201`, `200`, `400`, `404`, `409` | Supply `Idempotency-Key`. A new transfer returns `201` even if its state is `REJECTED`. Check `reasonCode` for routing or capability failures. An unknown network returns `404`. The same key and payload within the run return `200` unless the transfer is `UNKNOWN` (`409 RECONCILIATION_REQUIRED`). A changed payload returns `409 IDEMPOTENCY_CONFLICT`. |
+| `GET /api/v1/transfers` | `[Implemented]` | `200`, `400` | List transfers for the active or specified simulation run with network, state, and institution filters and pagination. See [ADR 0008](adr/0008-paginated-transfer-history-api.md). |
 | `GET /api/v1/transfers/{transactionId}` | `[Implemented]` | `200`, `404` | Fetch current transfer state (`CREATED`, `ACCEPTED`, `IN_PROGRESS`, `COMPLETED`, `REJECTED`, `UNKNOWN`) and stage history. |
 | `GET /api/v1/transfers/{transactionId}/trace` | `[Implemented]` | `200`, `404` | Fetch append-only execution trace (stages, outbound participant calls, injected faults, optional `virtualAt`, and `TIME_ADVANCED` events). |
 | `POST /api/v1/transfers/{transactionId}/resolve` | `[Implemented]` | `200`, `404`, `409` | Query institutions/ATMs to reconcile an `UNKNOWN` transaction per [ADR 0001](adr/0001-resolving-unknown-transfers.md) / [ADR 0002](adr/0002-atm-participant-and-partial-dispense.md). Retries are blocked (`409 RECONCILIATION_REQUIRED`) until resolved. |
@@ -154,11 +155,6 @@ Sibling aggregate to `Transfer` with lifecycle `AUTHORIZED -> PARTIALLY_CAPTURED
 
 The endpoints below are **not yet implemented** on `main` and are excluded from `contract/finsim-v1.openapi.yaml` until their implementing PRs land.
 
-### 3.1 Transfer History Query (`#170`, Accepted ADR 0008)
-
-| Method & Path | Status | Tracking | Notes |
-|---|---|---|---|
-| `GET /api/v1/transfers` | `[Proposed]` | `#170` / [ADR 0008](adr/0008-paginated-transfer-history-api.md) (`#278`) | Paginated, filterable transfer listing scoped to the active `simulationRunId` by default (optional `?simulationRunId=`, `networkId`, `state`, `institutionId`, `limit` 1..100, `offset >= 0`; `TransferPage` / `TransferSummary`, `V12+` composite indexes). |
 
 ### 3.2 Double-Entry Ledger Read APIs (`#172`, Accepted ADR 0006)
 

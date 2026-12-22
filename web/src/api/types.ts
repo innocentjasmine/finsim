@@ -67,6 +67,9 @@ export interface StageEntryDto {
 }
 
 export interface TransferResponse {
+  networkId?: string;
+  createdAt?: string;
+  updatedAt?: string;
   transactionId: string;
   state: TransferState;
   currentStage: string;
@@ -80,6 +83,24 @@ export interface TransferResponse {
   reference: string;
   stageHistory: StageEntryDto[];
   provenance: string;
+}
+
+export type TransferSummary = Omit<TransferResponse, "stageHistory">;
+
+export interface TransferPage {
+  items: TransferSummary[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface TransferListOptions {
+  networkId?: string;
+  state?: TransferState;
+  institutionId?: string;
+  simulationRunId?: string;
+  limit?: number;
+  offset?: number;
 }
 
 export interface TraceEventDto {

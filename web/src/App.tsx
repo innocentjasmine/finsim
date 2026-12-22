@@ -35,12 +35,7 @@ import { FaultsView } from "@/features/faults/FaultsView";
 import { NetworkView } from "@/features/network/NetworkView";
 import { TracesView } from "@/features/traces/TracesView";
 import { WorkbenchView } from "@/features/workbench/WorkbenchView";
-import {
-  clearTransferHistory,
-  loadTransferHistory,
-  saveTransferHistory,
-  upsertTransferInList,
-} from "@/lib/historyStorage";
+
 import { evaluateCockpitRobotsContent, syncRobotsMeta } from "@/lib/robotsMeta";
 import {
   buildCockpitSearch,
@@ -77,8 +72,6 @@ interface AppShellProps {
   setOperatorToken: React.Dispatch<React.SetStateAction<string>>;
   guardState: ReadOnlyGuardState;
   setGuardState: React.Dispatch<React.SetStateAction<ReadOnlyGuardState>>;
-  history: TransferResponse[];
-  setHistory: React.Dispatch<React.SetStateAction<TransferResponse[]>>;
   activeTransfer: TransferResponse | null;
   setActiveTransfer: React.Dispatch<React.SetStateAction<TransferResponse | null>>;
   pendingTxId: string | null;
@@ -96,8 +89,6 @@ function AppShell({
   setOperatorToken,
   guardState,
   setGuardState,
-  history,
-  setHistory,
   activeTransfer,
   setActiveTransfer,
   pendingTxId,
@@ -187,14 +178,14 @@ function AppShell({
     }
   }, [networksQuery.data, networkId, setNetworkId]);
 
-  const upsertTransfer = (tx: TransferResponse) => {
+  const selectTransfer = (tx: TransferResponse) => {
     setActiveTransfer(tx);
     setPendingTxId(null);
-    setHistory((prev) => {
-      const next = upsertTransferInList(prev, tx);
-      saveTransferHistory(mode, next, apiBaseUrl);
-      return next;
-    });
+  };
+
+  const upsertTransfer = (tx: TransferResponse) => {
+    selectTransfer(tx);
+    queryClient.invalidateQueries({ queryKey: ["transfers"] });
   };
 
   useEffect(() => {
@@ -203,11 +194,7 @@ function AppShell({
       const fetched = deepLinkedTransferQuery.data;
       setActiveTransfer(fetched);
       setPendingTxId(null);
-      setHistory((prev) => {
-        const next = upsertTransferInList(prev, fetched);
-        saveTransferHistory(mode, next, apiBaseUrl);
-        return next;
-      });
+
     } else if (deepLinkedTransferQuery.isError) {
       showToast(`Could not load transfer ${pendingTxId} from URL`, "warning");
       setPendingTxId(null);
@@ -220,26 +207,15 @@ function AppShell({
     apiBaseUrl,
     setActiveTransfer,
     setPendingTxId,
-    setHistory,
-    showToast,
+      showToast,
   ]);
-
-  const handleClearHistory = () => {
-    setHistory([]);
-    setActiveTransfer(null);
-    setPendingTxId(null);
-    clearTransferHistory(mode, apiBaseUrl);
-    showToast("Cleared recent transfer list", "info");
-  };
 
   const handleModeChange = (nextMode: ConnectionMode) => {
     onModeChange(nextMode);
     setIsUrlPopoverOpen(false);
     setFocusTokenOnOpen(false);
     setGuardState(INITIAL_READ_ONLY_GUARD_STATE);
-    const loaded = loadTransferHistory(nextMode, apiBaseUrl);
-    setHistory(loaded);
-    setActiveTransfer(loaded[0] ?? null);
+    setActiveTransfer(null);
     setPendingTxId(null);
     setNetworkId("sandbox");
     queryClient.clear();
@@ -248,10 +224,9 @@ function AppShell({
 
   const handleResetDemo = () => {
     resetDemoEngine();
-    clearTransferHistory("demo");
+
     setActiveTransfer(null);
     setPendingTxId(null);
-    setHistory([]);
     setNetworkId("sandbox");
     queryClient.invalidateQueries();
     showToast("Demo balances, faults, and history reset", "info");
@@ -266,9 +241,7 @@ function AppShell({
     setIsUrlPopoverOpen(false);
     setFocusTokenOnOpen(false);
     if (mode === "live") {
-      const loaded = loadTransferHistory("live", trimmedUrl);
-      setHistory(loaded);
-      setActiveTransfer(loaded[0] ?? null);
+        setActiveTransfer(null);
       setPendingTxId(null);
     }
     queryClient.invalidateQueries();
@@ -295,7 +268,6 @@ function AppShell({
     setIsUrlPopoverOpen(false);
     setFocusTokenOnOpen(false);
     onModeChange("demo");
-    setHistory([]);
     setActiveTransfer(null);
     setPendingTxId(null);
     setNetworkId("sandbox");
@@ -566,14 +538,11 @@ function AppShell({
           {tab === "traces" && (
             <TracesView
               mode={mode}
-              history={history}
+              networkId={networkId}
               selected={activeTransfer}
-              onSelect={(tx) => {
-                setActiveTransfer(tx);
-                setPendingTxId(null);
-              }}
-              onUpdate={upsertTransfer}
-              onClearHistory={handleClearHistory}
+              onSelect={selectTransfer}
+              onUpdate={selectTransfer}
+
               onOpenLiveAuth={handleOpenLiveAuth}
             />
           )}
@@ -611,22 +580,8 @@ function AppContent() {
   const [guardState, setGuardState] = useState<ReadOnlyGuardState>(
     INITIAL_READ_ONLY_GUARD_STATE,
   );
-  const [history, setHistory] = useState<TransferResponse[]>(() =>
-    loadTransferHistory(initialUrlState.mode, initialBaseUrl),
-  );
-  const [activeTransfer, setActiveTransfer] = useState<TransferResponse | null>(() => {
-    const initial = loadTransferHistory(initialUrlState.mode, initialBaseUrl);
-    if (initialUrlState.txId) {
-      return initial.find((transfer) => transfer.transactionId === initialUrlState.txId) ?? null;
-    }
-    return initial[0] ?? null;
-  });
-  const [pendingTxId, setPendingTxId] = useState<string | null>(() => {
-    if (!initialUrlState.txId) return null;
-    const initial = loadTransferHistory(initialUrlState.mode, initialBaseUrl);
-    const found = initial.some((transfer) => transfer.transactionId === initialUrlState.txId);
-    return found ? null : initialUrlState.txId;
-  });
+  const [activeTransfer, setActiveTransfer] = useState<TransferResponse | null>(null);
+  const [pendingTxId, setPendingTxId] = useState<string | null>(initialUrlState.txId ?? null);
 
   useEffect(() => {
     const nextSearch = buildCockpitSearch(
@@ -660,16 +615,8 @@ function AppContent() {
         }
         return nextState.mode;
       });
-      const loaded = loadTransferHistory(nextState.mode, apiBaseUrl);
-      setHistory(loaded);
-      if (nextState.txId) {
-        const matched = loaded.find((item) => item.transactionId === nextState.txId) ?? null;
-        setActiveTransfer(matched);
-        setPendingTxId(matched ? null : nextState.txId);
-      } else {
-        setActiveTransfer(loaded[0] ?? null);
-        setPendingTxId(null);
-      }
+        setActiveTransfer(null);
+      setPendingTxId(nextState.txId ?? null);
     };
     window.addEventListener("popstate", handlePopState);
     return () => window.removeEventListener("popstate", handlePopState);
@@ -688,8 +635,6 @@ function AppContent() {
         setOperatorToken={setOperatorToken}
         guardState={guardState}
         setGuardState={setGuardState}
-        history={history}
-        setHistory={setHistory}
         activeTransfer={activeTransfer}
         setActiveTransfer={setActiveTransfer}
         pendingTxId={pendingTxId}
