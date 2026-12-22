@@ -74,6 +74,12 @@ const AVAILABLE_M2 = [
     extra: { label: "Authorizations architecture", href: `${REPO_BLOB}/docs/architecture/authorizations.md` },
   },
   {
+    label: "Paginated transfer history API (GET /api/v1/transfers, Flyway V12) & server-backed Cockpit Traces",
+    href: `${REPO_PULLS}/334`,
+    refText: "#170 / #334",
+    extra: { label: "ADR 0008 accepted (#278)", href: `${REPO_BLOB}/docs/adr/0008-paginated-transfer-history-api.md` },
+  },
+  {
     label: "Hosted prod registry/fault guards and optional bearer-token hardening",
     href: `${REPO_PULLS}/262`,
     refText: "#177 / #262 / #279",
@@ -92,22 +98,21 @@ const INTERFACES = [
   ["Card holds and capture", "—", "Yes", "—", "Planned", 213],
   ["ATM withdrawals", "—", "Yes", "—", "Planned", 179],
   ["Network administration", "Partial", "Guarded", "Local", "Partial", 212],
-  ["Transfer history", "This tab", "By ID", "By ID", "Browser history", 170],
+  ["Transfer history", "Yes", "Yes", "By ID", "Traces tab", "/roadmap"],
 ] as const;
 
 const ACCEPTED_DESIGNS = [
   {
-    label: "Paginated transfer history (GET /api/v1/transfers, active-run scoped)",
-    href: `${REPO_ISSUES}/170`,
-    refText: "#170",
-    extra: { label: "ADR 0008 accepted (#278)", href: `${REPO_BLOB}/docs/adr/0008-paginated-transfer-history-api.md` },
+    label: "Read-only Double-Entry Ledger HTTP APIs (/api/v1/ledger/*, active-run scoped)",
+    href: `${REPO_ISSUES}/172`,
+    refText: "#172",
+    extra: { label: "ADR 0006 accepted (#260)", href: `${REPO_BLOB}/docs/adr/0006-ledger-read-api.md` },
   },
 ];
 
 const PLANNED_M2 = [
   { label: "Cockpit scenario import and replay comparison", href: `${REPO_ISSUES}/201`, refText: "#201" },
   { label: "Cockpit header snapshot & reset controls (clock widget landed in #264; unblocked by #32)", href: `${REPO_ISSUES}/210`, refText: "#210" },
-  { label: "Read-only Double-Entry Ledger HTTP APIs (/api/v1/ledger/*, ADR 0006 accepted in #260)", href: `${REPO_ISSUES}/172`, refText: "#172" },
   { label: "Optional ACCOUNT_INQUIRY participant capability", href: `${REPO_ISSUES}/171`, refText: "#171" },
   { label: "Interactive Cockpit ATM cassette & partial-dispense simulator (Live API unblocked by #251)", href: `${REPO_ISSUES}/179`, refText: "#179" },
   { label: "Interactive Cockpit ledger & balance inspector (unblocked on core ledger #258)", href: `${REPO_ISSUES}/211`, refText: "#211" },

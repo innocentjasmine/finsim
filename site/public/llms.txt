@@ -10,6 +10,7 @@
 - **Double-Entry Ledger Core (`V9`):** Append-only `journal_entries` and `journal_postings` in PostgreSQL 17 with per-currency zero-sum invariants, `NUMERIC(22, 8)` precision, `FIXTURE_EQUITY` opening entries, and hold reservations.
 - **Simulation Snapshot, Restore & Reset Engine (`#32`, `V10`):** Named SHA-256 checksummed snapshots, quiescence-gated restore/reset (`/api/v1/simulations/snapshots`, `restore`, `reset`, `status`), and `simulation_run_id` isolation without restarting JVMs or PostgreSQL.
 - **Card Authorization Lifecycle (`#204`, `V11`):** Platform-managed `/api/v1/authorizations` (`authorize`, partial/full `capture` with single `HOLD_CAPTURE` entry, `void`, and `VirtualClock` expiry) integrated with `#32` snapshots and `UNKNOWN` capture reconciliation.
+- **Paginated Transfer History (`#170`, `V12`):** Run-scoped `GET /api/v1/transfers` returning `TransferPage` / `TransferSummary` with `networkId`, `createdAt`, and `updatedAt`, paired with server-backed pagination in Cockpit Traces.
 - **Simulation Cockpit (`/cockpit/`):** Zero-setup Demo Mode and Live API mode UI for topology control, fault injection, Virtual Clock time jumps, and Two-Clocks execution traces.
 
 ## Scope
