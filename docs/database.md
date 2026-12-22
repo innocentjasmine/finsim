@@ -20,7 +20,8 @@ FinSim uses **PostgreSQL 17** exclusively across all environments. There is no H
   - `finsim-api/src/main/resources/db/migration/V10__simulation_snapshot_reset_restore.sql`: creates `simulation_state` (single-row active run ID and `ACTIVE` / `RESTORE_PENDING` / `FAILED_RESTORE` lifecycle guard) and `simulation_snapshots` (named simulation snapshots with serialized participant payloads and SHA-256 content checksum) for [#32](https://github.com/mhnuk2007/finsim/issues/32) / [ADR 0005](adr/0005-simulation-snapshot-reset-restore.md) ([#291](https://github.com/mhnuk2007/finsim/pull/291)).
   - `finsim-api/src/main/resources/db/migration/V11__card_authorizations.sql` adds run-scoped authorizations, capture attempts, lifecycle and idempotency events, and the transfer settlement mode for [#204](https://github.com/mhnuk2007/finsim/issues/204).
   - `finsim-api/src/main/resources/db/migration/V12__transfer_history_indexes.sql` adds composite history indexes on `transfers` for run-scoped paginated listing (`GET /api/v1/transfers`) for [#170](https://github.com/mhnuk2007/finsim/issues/170) / [#334](https://github.com/mhnuk2007/finsim/pull/334).
-  - Version numbering is globally sequential (`V1`, `V2`, `V3`, `V4`, `V5`, `V6`, `V7`, `V8`, `V9`, `V10`, `V11`, `V12`, ...) across all modules.
+  - `finsim-api/src/main/resources/db/migration/V13__drop_legacy_institutions.sql` drops the orphaned unmapped `institutions` table from `V1__baseline.sql` (superseded by `registry_institutions` in `V2__registry.sql`) for [#62](https://github.com/mhnuk2007/finsim/issues/62).
+  - Version numbering is globally sequential (`V1`, `V2`, `V3`, `V4`, `V5`, `V6`, `V7`, `V8`, `V9`, `V10`, `V11`, `V12`, `V13`, ...) across all modules.
 - **Common Audit and Concurrency Columns**: Every persistent entity table maintains:
   - `created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP`
   - `updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP`

@@ -60,7 +60,7 @@ class DatabaseMigrationTests {
 
       assertThat(tables)
           .contains(
-              "institutions",
+              "registry_institutions",
               "transfers",
               "transfer_stages",
               "transfer_trace_events",
@@ -71,7 +71,8 @@ class DatabaseMigrationTests {
               "fault_rules",
               "simulation_state",
               "simulation_snapshots",
-              "flyway_schema_history");
+              "flyway_schema_history")
+          .doesNotContain("institutions");
 
       List<String> atmColumns = new ArrayList<>();
       try (ResultSet rs = metaData.getColumns(null, null, "atm_withdrawals", "%")) {
@@ -96,7 +97,7 @@ class DatabaseMigrationTests {
               "provenance");
 
       // Verify common columns exist on primary entity tables: id, created_at, updated_at, version
-      for (String table : List.of("institutions", "transfers", "fault_rules")) {
+      for (String table : List.of("transfers", "fault_rules")) {
         List<String> columns = new ArrayList<>();
         try (ResultSet rs = metaData.getColumns(null, null, table, "%")) {
           while (rs.next()) {

@@ -64,7 +64,7 @@ Timeouts, duplicate requests, and uncertain outcomes are the hardest parts of pa
 | Milestone 3: disputes, reconciliation, live recording replay | Planned |
 | Clearing, RTGS, FX, screening, ISO 20022, billers, fees | Roadmap (help wanted) |
 
-> **Known limitations & open Milestone 2 backlog:** Remaining payment correctness, onboarding, recovery and performance issues are tracked in **[Milestone 2 Master Tracker `#300`](https://github.com/mhnuk2007/finsim/issues/300)** (alongside `#210`, `#212`, `#280`, `#99`, and `#62`). See [`docs/api-catalogue.md`](docs/api-catalogue.md) for implemented vs. proposed endpoints and [`docs/roadmap.md`](docs/roadmap.md) for boundaries.
+> **Known limitations & open Milestone 2 backlog:** Remaining payment correctness, onboarding, recovery and performance issues are tracked in **[Milestone 2 Master Tracker `#300`](https://github.com/mhnuk2007/finsim/issues/300)** (alongside `#210`, `#212`, `#280`, and `#99`). See [`docs/api-catalogue.md`](docs/api-catalogue.md) for implemented vs. proposed endpoints and [`docs/roadmap.md`](docs/roadmap.md) for boundaries.
 
 ## Quickstart
 
