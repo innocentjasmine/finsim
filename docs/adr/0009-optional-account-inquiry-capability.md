@@ -30,14 +30,15 @@ Inquiry is read-only and requires no `Idempotency-Key`. Read one committed balan
 
 ### Select one balance
 
-The participant URL identifies the institution. Treat the decoded `accountReference` as an opaque, non-blank identifier of at most 64 characters. Validate the request before looking up the account. A supplied `currency` must occur once and match `^[A-Z]{3}$` exactly. Do not trim or uppercase it.
+The participant URL identifies the institution. Treat the decoded `accountReference` as an opaque, non-blank identifier of at most 64 characters. Validate the request before looking up the account. A supplied `currency` must occur once and match `^[A-Z]{3}$` exactly. Do not trim or uppercase it. Select the requested currency's balance or, when `currency` is omitted, the account's sole balance.
 
 | Request or lookup result | HTTP response |
 | --- | --- |
 | Invalid reference, or blank, repeated or malformed currency (including `?currency=`, `usd` and `US`) | `400 INVALID_REQUEST` |
 | Unknown account, no balance, or no balance in the requested well-formed currency | `404 ACCOUNT_NOT_FOUND` |
 | Currency omitted and the account has several currencies | `400 INVALID_REQUEST` with a message asking for `currency` |
-| Currency matches, or currency omitted and exactly one balance exists | `200 OK` with that balance, including zero |
+| The selected balance is unexpectedly negative | `500 INTERNAL_ERROR` without returning a balance or clamping it to zero |
+| The selected balance is zero or positive | `200 OK` with that balance |
 
 For `GET /finsim/v1/accounts/ACC-1/balance?currency=USD`, a successful response has three required fields.
 
@@ -49,9 +50,9 @@ For `GET /finsim/v1/accounts/ACC-1/balance?currency=USD`, a successful response 
 }
 ```
 
-Define an `AccountBalance` response that echoes the account reference and returns the selected currency. Reuse `Money` and `Provenance` in the [OpenAPI contract](../../contract/finsim-v1.openapi.yaml). Serialize the non-negative settled amount as an exact decimal string with eight fractional digits, including `"0.00000000"` for zero. This output fits the existing `Money.amount` pattern. Constrain the response amount to `^\d+\.\d{8}$` without changing payment input precision. Participants that need signed balances cannot advertise this version of inquiry. Never clamp a negative balance to zero.
+Define an `AccountBalance` response that echoes the account reference and returns the selected currency. Reuse `Money` and `Provenance` in the [OpenAPI contract](../../contract/finsim-v1.openapi.yaml). Serialize the non-negative settled amount as an exact decimal string with eight fractional digits, including `"0.00000000"` for zero. This output fits the existing `Money.amount` pattern. Constrain the response amount to `^\d+\.\d{8}$` without changing payment input precision. Participants that need signed balances cannot advertise this version of inquiry.
 
-Both errors use the existing `Error` schema with required `code` and `message`. For example, a valid request for a missing USD balance returns HTTP 404.
+All three errors use the existing `Error` schema with required `code` and `message`. For example, a valid request for a missing USD balance returns HTTP 404.
 
 ```json
 {
@@ -60,7 +61,7 @@ Both errors use the existing `Error` schema with required `code` and `message`. 
 }
 ```
 
-Add `ACCOUNT_NOT_FOUND` to `ApiErrorCode` and the contract's `Error.code` examples together. Keep `AC01` as a payment rejection reason. Inquiry never returns a rejected payment leg.
+Add `ACCOUNT_NOT_FOUND` and `INTERNAL_ERROR` to `ApiErrorCode` and the contract's `Error.code` examples together. Keep `AC01` as a payment rejection reason. Inquiry never returns a rejected payment leg.
 
 ### Interpret the observation
 
@@ -70,7 +71,7 @@ FinSim's `GET /api/v1/ledger/balances` remains a run-scoped collection with sign
 
 ### Roll out after approval
 
-1. **Contract and registry.** Add `ACCOUNT_INQUIRY` once to `components.schemas.Capability` and to [Capability.java](../../finsim-registry/src/main/java/io/github/mhnuk2007/finsim/registry/Capability.java). Keep all capability array items as `$ref: "#/components/schemas/Capability"`. Both `Capabilities.capabilities` and `ParticipantDirectoryEntry.capabilities` already use this reference on `main`. Guard against reintroducing inline enums. Mark the route optional in OpenAPI and the [API catalogue](../api-catalogue.md).
+1. **Contract and registry.** Add `ACCOUNT_INQUIRY` once to `components.schemas.Capability` and to [Capability.java](../../finsim-registry/src/main/java/io/github/mhnuk2007/finsim/registry/Capability.java). All four capability arrays already use `$ref: "#/components/schemas/Capability"` for their items on `main`. Preserve that reference in `Capabilities.capabilities`, `Institution.capabilities`, `RegisterInstitutionRequest.capabilities` and `ParticipantDirectoryEntry.capabilities` to prevent inline enums from drifting apart. Mark the route optional in OpenAPI and the [API catalogue](../api-catalogue.md).
 2. **Persistence.** Use the next free Flyway version, **V14+** after [V13](../../finsim-api/src/main/resources/db/migration/V13__drop_legacy_institutions.sql). [V2](../../finsim-registry/src/main/resources/db/migration/V2__registry.sql) created an unnamed check on `registry_institution_capabilities.capability`. [V8](../../finsim-api/src/main/resources/db/migration/V8__add_atm_withdrawals_and_registry_expansion.sql) replaced it with `chk_registry_institution_capabilities_capability`. In one migration, drop that check and the legacy `registry_institution_capabilities_capability_check` with `IF EXISTS`, then recreate the named check allowing exactly `ACCOUNT_DEBIT`, `ACCOUNT_CREDIT`, `STATUS_QUERY`, `CASH_DISPENSE` and `ACCOUNT_INQUIRY`. Leave applied migrations and existing registrations unchanged.
 3. **Banks and Cockpit.** Implement and advertise inquiry together in `samples/bank-java`, `bank-python`, `bank-node` and `bank-go`. Retain Java's demo helper for compatibility. Update the [Web capability type](../../web/src/api/types.ts) and [NetworkView](../../web/src/features/network/NetworkView.tsx). Separate selectable capabilities from registration defaults so new banks do not silently opt in.
 4. **Scenario DSL.** Keep fixture accounting and offline runs deterministic. With HTTP cross-checking enabled and support declared, sample the same institution, account and currency before and after a completed step. Compare exact deltas against the fixture model in an isolated run. Report mismatches or read failures as assertion failures. Preserve the local model and payment outcome. Defer comparison while a leg is unresolved.
@@ -108,6 +109,6 @@ After approval, verify the implementation with the following checks.
 
 - Run Spectral and contract tests for the four unchanged operations, shared capability references, required fields and error examples. Run `ErrorCodeContractTest` and the documentation checks.
 - Exercise clean installation and upgrade from V13 with PostgreSQL Testcontainers. Preserve existing ATM and bank rows, round-trip inquiry, reject unknown capability values and verify no automatic opt-in.
-- Run bank unit tests and [scripts/conformance.sh](../../scripts/conformance.sh) for Java, Python, Node and Go. Cover zero, single and multiple currencies, malformed input before lookup, missing accounts and currency balances, and repeated reads without effects.
+- Run bank unit tests and [scripts/conformance.sh](../../scripts/conformance.sh) for Java, Python, Node and Go. Cover zero, single and multiple currencies, malformed input before lookup, missing accounts and currency balances, and repeated reads without effects. In bank unit tests, inject a negative balance and assert `500 INTERNAL_ERROR` with an `Error` body and no `money` field.
 - Extend `ParticipantVerifierTest` to assert phase status, exit result, request counts and exact balance deltas. Include an old four-route bank, failed discovery, a broken advertised route and a duplicate debit despite identical replay replies.
 - Test scenario checks disabled, unsupported, successful and mismatched, including a fresh baseline after reset. Test Cockpit registration defaults and explicit selection of inquiry.
