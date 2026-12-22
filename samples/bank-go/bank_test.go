@@ -21,6 +21,9 @@ func legBody(tx, dir, acct, amount string) string {
 func do(t *testing.T, h http.Handler, method, path, key, body string) (int, map[string]any) {
 	t.Helper()
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if method == http.MethodPost {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	if key != "" {
 		req.Header.Set("Idempotency-Key", key)
 	}
@@ -282,6 +285,21 @@ func TestUnknownRoute(t *testing.T) {
 	}
 	if code, body := do(t, h, "DELETE", "/finsim/v1/payments", "", ""); code != 405 || body["code"] == nil {
 		t.Errorf("got %d %v", code, body)
+	}
+}
+
+func TestUnsupportedMediaType(t *testing.T) {
+	h := NewHandler(NewBank())
+	req := httptest.NewRequest("POST", "/finsim/v1/payments", strings.NewReader(legBody("tx-mt", "DEBIT", "ACC-1", "1.00")))
+	req.Header.Set("Idempotency-Key", "key-12345678")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	var body map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("response is not JSON: %q", rec.Body.String())
+	}
+	if rec.Code != 415 || body["code"] != "UNSUPPORTED_MEDIA_TYPE" {
+		t.Errorf("got %d %v, want 415 UNSUPPORTED_MEDIA_TYPE", rec.Code, body)
 	}
 }
 
