@@ -1,5 +1,6 @@
 package io.github.mhnuk2007.finsim.transfer.internal;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import io.github.mhnuk2007.finsim.core.AtmDispenseStatus;
 import io.github.mhnuk2007.finsim.core.DispenseConservation;
 import io.github.mhnuk2007.finsim.core.IpAddressSupport;
@@ -11,6 +12,8 @@ import java.net.UnknownHostException;
 import java.time.Duration;
 import java.util.Collection;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -24,6 +27,7 @@ import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 
 @Component
@@ -122,7 +126,7 @@ public class ParticipantClient {
       String accountReference,
       MoneyPayload money,
       String reference,
-      String reversalOf,
+      @JsonInclude(JsonInclude.Include.NON_NULL) String reversalOf,
       String provenance) {}
 
   public record MoneyPayload(String amount, String currency) {}
@@ -217,27 +221,16 @@ public class ParticipantClient {
               .onStatus(HttpStatusCode::is3xxRedirection, ParticipantClient::rejectRedirect)
               .body(LegResponsePayload.class);
 
-      if (response == null || response.status() == null || response.status().isBlank()) {
-        return PaymentCallOutcome.timedOut(
-            "Participant returned empty or missing response payload");
-      }
-      String status = response.status().toUpperCase();
-      if ("COMPLETED".equals(status)) {
-        return PaymentCallOutcome.completed(response.participantReference());
-      }
-      if ("REJECTED".equals(status)) {
-        String reason =
-            response.reasonCode() != null && !response.reasonCode().isBlank()
-                ? response.reasonCode()
-                : "REJECTED";
-        return PaymentCallOutcome.rejected(reason, "Participant returned REJECTED status");
-      }
-      if ("ACCEPTED".equals(status) || "PENDING".equals(status)) {
-        return PaymentCallOutcome.timedOut(
-            "Participant returned asynchronous status: " + response.status());
-      }
-      return PaymentCallOutcome.timedOut(
-          "Unrecognized participant leg status: " + response.status());
+      validateLeg(response, request.transactionId(), request.direction());
+      return switch (response.status()) {
+        case "COMPLETED" -> PaymentCallOutcome.completed(response.participantReference());
+        case "REJECTED" ->
+            PaymentCallOutcome.rejected(
+                response.reasonCode(), "Participant returned REJECTED status");
+        default ->
+            PaymentCallOutcome.timedOut(
+                "Participant returned asynchronous status: " + response.status());
+      };
     } catch (SecurityException ex) {
       return PaymentCallOutcome.rejected("ROUTING_ERROR", ex.getMessage());
     } catch (ResourceAccessException ex) {
@@ -246,14 +239,12 @@ public class ParticipantClient {
     } catch (RestClientResponseException ex) {
       int statusCode = ex.getStatusCode().value();
       if (statusCode == 422 || statusCode == 400 || statusCode == 409) {
-        try {
-          ParticipantErrorPayload error = ex.getResponseBodyAs(ParticipantErrorPayload.class);
-          String code = error != null && error.code() != null ? error.code() : "REJECTED";
-          String message = error != null ? error.message() : ex.getMessage();
-          return PaymentCallOutcome.rejected(code, message);
-        } catch (Exception ignored) {
-          return PaymentCallOutcome.rejected("REJECTED", ex.getResponseBodyAsString());
+        ParticipantErrorPayload error = paymentError(ex);
+        if (error == null) {
+          return PaymentCallOutcome.timedOut(
+              "Invalid participant error body for HTTP " + statusCode);
         }
+        return PaymentCallOutcome.rejected(error.code(), error.message());
       }
       // Includes rejected 3xx redirects: an uncertain outcome, never a confirmed one.
       return PaymentCallOutcome.timedOut(
@@ -263,17 +254,24 @@ public class ParticipantClient {
     }
   }
 
-  /** Queries a participant bank for the recorded status of a leg. */
+  /** A reply that cannot establish whether the requested payment leg took effect. */
+  static final class IndeterminateLegException extends RestClientException {
+    IndeterminateLegException(String reason) {
+      super(reason);
+    }
+  }
+
+  /**
+   * Returns a matching leg or, only for a contractual 404 LEG_NOT_FOUND, an empty result. Protocol
+   * and transport failures propagate to the resolver's UNKNOWN path. In particular, absence
+   * authorizes a retry in some ADR 0001 branches, so never infer it from an empty body.
+   */
   public Optional<LegResponsePayload> queryLegStatus(
       String baseUrl, String transactionId, String direction) {
-    String url =
-        normalizeUrl(baseUrl)
-            + "/finsim/v1/payments/"
-            + transactionId
-            + "?leg="
-            + direction.toUpperCase();
+    String leg = direction.toUpperCase(Locale.ROOT);
+    String url = normalizeUrl(baseUrl) + "/finsim/v1/payments/" + transactionId + "?leg=" + leg;
+    validateTargetSafety(url);
     try {
-      validateTargetSafety(url);
       LegResponsePayload response =
           restClient
               .get()
@@ -281,12 +279,63 @@ public class ParticipantClient {
               .retrieve()
               .onStatus(HttpStatusCode::is3xxRedirection, ParticipantClient::rejectRedirect)
               .body(LegResponsePayload.class);
-      return Optional.ofNullable(response);
+      validateLeg(response, transactionId, leg);
+      return Optional.of(response);
     } catch (RestClientResponseException ex) {
-      if (ex.getStatusCode().value() == 404) {
+      if (ex.getStatusCode().value() != 404) {
+        throw ex;
+      }
+      ParticipantErrorPayload error = paymentError(ex);
+      if (error != null && "LEG_NOT_FOUND".equals(error.code())) {
         return Optional.empty();
       }
-      throw ex;
+      throw new IndeterminateLegException("Participant 404 without a valid LEG_NOT_FOUND error");
+    }
+  }
+
+  private static ParticipantErrorPayload paymentError(RestClientResponseException ex) {
+    try {
+      // Decoding straight into String fields would coerce numbers into valid-looking evidence.
+      Map<?, ?> body = ex.getResponseBodyAs(Map.class);
+      if (body != null
+          && body.get("code") instanceof String code
+          && !code.isBlank()
+          && body.get("message") instanceof String message
+          && !message.isBlank()) {
+        return new ParticipantErrorPayload(code, message);
+      }
+      return null;
+    } catch (RestClientException | IllegalStateException invalidBody) {
+      return null;
+    }
+  }
+
+  private static void validateLeg(
+      LegResponsePayload response, String transactionId, String direction) {
+    if (response == null || response.status() == null || response.status().isBlank()) {
+      throw new IndeterminateLegException("Participant returned an empty leg or missing status");
+    }
+    if (!transactionId.equals(response.transactionId())) {
+      throw new IndeterminateLegException("Participant leg transactionId mismatch");
+    }
+    if (!direction.equals(response.direction())) {
+      throw new IndeterminateLegException("Participant leg direction mismatch");
+    }
+    if (!"SYNTHETIC".equals(response.provenance())) {
+      throw new IndeterminateLegException("Participant leg requires SYNTHETIC provenance");
+    }
+    switch (response.status()) {
+      case "COMPLETED", "ACCEPTED" -> {}
+      case "REJECTED" -> {
+        if (response.reasonCode() == null || response.reasonCode().isBlank()) {
+          throw new IndeterminateLegException("Rejected participant leg missing reasonCode");
+        }
+      }
+      case "PENDING" ->
+          throw new IndeterminateLegException("Participant returned asynchronous status: PENDING");
+      default ->
+          throw new IndeterminateLegException(
+              "Unrecognized participant leg status: " + response.status());
     }
   }
 
