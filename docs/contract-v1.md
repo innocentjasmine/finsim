@@ -87,9 +87,11 @@ CREATED → ACCEPTED → IN_PROGRESS → COMPLETED   (terminal)
 4. The transfer becomes `UNKNOWN` with `pendingAction: RETRY_CREDIT`. Retrying returns `409 RECONCILIATION_REQUIRED`.
 5. `POST /api/v1/transfers/{transactionId}/resolve` queries `bank-a` for the debit. Once the debit is confirmed, it queries `bank-b` for the credit.
    - If it already applied the credit, the transfer becomes `COMPLETED`.
-   - If it never received the call (`404`), FinSim re-sends the same `CREDIT` with the same `Idempotency-Key` once, then re-evaluates.
+   - If it reports `404 LEG_NOT_FOUND` with a nonblank error message, FinSim re-sends the same `CREDIT` with the same `Idempotency-Key` once, then re-evaluates.
    - If it definitively rejected the credit, FinSim reverses the debit with a new `CREDIT` leg to `bank-a` (`transactionId` `<id>-rev`, `reversalOf` set). The transfer becomes `REJECTED` once the reversal completes.
    - If `bank-b` cannot be reached, the transfer stays `UNKNOWN`; call `resolve` again later.
+
+FinSim checks the transaction ID, direction and `SYNTHETIC` provenance on payment results from both POST and GET. An empty or malformed reply, a mismatched leg, or a 404 without the expected error body leaves the transfer `UNKNOWN`. Resolution stops without sending another debit, credit or reversal.
 
 For a lost debit reply, use the same order. If the source reports `404 LEG_NOT_FOUND`, stop before making a credit. If it confirms the debit and the destination reports a missing credit, send the credit with `<transactionId>-credit`. Compare the [four recovery cases](quickstart.md#recovery-cases) with [ADR 0001](adr/0001-resolving-unknown-transfers.md).
 

@@ -13,6 +13,11 @@ Content-Type: application/json
   "provenance": "SYNTHETIC"
 }
 HTTP 201
+[Asserts]
+jsonpath "$.transactionId" == "{{run}}-04a"
+jsonpath "$.direction" == "DEBIT"
+jsonpath "$.status" == "COMPLETED"
+jsonpath "$.provenance" == "SYNTHETIC"
 
 # The applied leg is reported as COMPLETED
 GET {{base}}/finsim/v1/payments/{{run}}-04a?leg=DEBIT
@@ -28,12 +33,14 @@ GET {{base}}/finsim/v1/payments/{{run}}-04a?leg=CREDIT
 HTTP 404
 [Asserts]
 jsonpath "$.code" == "LEG_NOT_FOUND"
+jsonpath "$.message" matches /\S/
 
 # A transaction the bank never saw
 GET {{base}}/finsim/v1/payments/{{run}}-never-sent?leg=CREDIT
 HTTP 404
 [Asserts]
 jsonpath "$.code" == "LEG_NOT_FOUND"
+jsonpath "$.message" matches /\S/
 
 # A rejected leg is remembered and reported as REJECTED with its reason code
 POST {{base}}/finsim/v1/payments
@@ -52,5 +59,8 @@ HTTP 422
 GET {{base}}/finsim/v1/payments/{{run}}-04b?leg=DEBIT
 HTTP 200
 [Asserts]
+jsonpath "$.transactionId" == "{{run}}-04b"
+jsonpath "$.direction" == "DEBIT"
+jsonpath "$.provenance" == "SYNTHETIC"
 jsonpath "$.status" == "REJECTED"
 jsonpath "$.reasonCode" == "AM04"

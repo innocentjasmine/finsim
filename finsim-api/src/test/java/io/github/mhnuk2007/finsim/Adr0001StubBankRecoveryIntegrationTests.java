@@ -34,6 +34,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -227,6 +229,69 @@ class Adr0001StubBankRecoveryIntegrationTests {
     assertThat(audit.discrepancies()).isEmpty();
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"DEBIT", "CREDIT"})
+  void inconclusiveQueriesNeverAuthorizeAnotherPayment(String leg) throws Exception {
+    boolean debit = leg.equals("DEBIT");
+    addFault(debit ? bankAId : bankBId, "TIMEOUT", leg, "RESPONSE_LOST_AFTER_PROCESSING", 1);
+    HttpResponse<String> created =
+        postTransfer(
+            networkId,
+            "key-305-" + UUID.randomUUID(),
+            transferJson(bankAId, "ACC-1", bankBId, "ACC-2", "100.00", "USD", "LOST-REPLY"));
+    assertThat(created.statusCode()).isEqualTo(201);
+    assertThat(JsonPath.<String>read(created.body(), "$.state")).isEqualTo("UNKNOWN");
+    String id = JsonPath.read(created.body(), "$.transactionId");
+
+    StubBank target = debit ? bankA : bankB;
+    for (StatusReply reply :
+        List.of(
+            new StatusReply(200, ""),
+            new StatusReply(204, ""),
+            new StatusReply(200, "{"),
+            new StatusReply(
+                404,
+                """
+                {"code":"NOT_FOUND","message":"No such route"}
+                """),
+            new StatusReply(
+                200,
+                """
+                {"transactionId":"other","direction":"%s",
+                 "status":"COMPLETED","provenance":"SYNTHETIC"}
+                """
+                    .formatted(leg)))) {
+      target.nextReply = reply;
+      orderedStatusCalls.clear();
+      HttpResponse<String> resolved = postResolve(id);
+      assertThat(resolved.statusCode()).isEqualTo(200);
+      JsonNode result = MAPPER.readTree(resolved.body());
+      assertThat(result.path("state").asText()).as(reply.toString()).isEqualTo("UNKNOWN");
+      assertThat(result.path("pendingAction").asText()).isEqualTo(debit ? "NONE" : "RETRY_CREDIT");
+      JsonNode history = result.path("stageHistory");
+      JsonNode last = history.get(history.size() - 1);
+      assertThat(last.path("stage").asText()).isEqualTo(debit ? "query_debit" : "query_credit");
+      assertThat(last.path("details").asText()).contains("Failed to query");
+      if (debit) {
+        assertThat(orderedStatusCalls).containsExactly("bank-a:DEBIT:" + reply.status());
+        assertThat(bankB.postKeys).isEmpty();
+      } else {
+        assertThat(orderedStatusCalls)
+            .containsExactly("bank-a:DEBIT:200", "bank-b:CREDIT:" + reply.status());
+        assertThat(bankB.postKeys).containsExactly(id + "-credit");
+      }
+      assertThat(bankA.postKeys).containsExactly(id + "-debit");
+      assertThat(bankA.balance("ACC-1")).isEqualByComparingTo("900.00");
+      assertThat(bankB.balance("ACC-2")).isEqualByComparingTo(debit ? "500.00" : "600.00");
+    }
+
+    // Once the status is authoritative, a genuinely missing credit can be sent exactly once.
+    assertThat(JsonPath.<String>read(postResolve(id).body(), "$.state")).isEqualTo("COMPLETED");
+    assertThat(bankA.postKeys).containsExactly(id + "-debit");
+    assertThat(bankB.postKeys).containsExactly(id + "-credit");
+    assertThat(bankB.balance("ACC-2")).isEqualByComparingTo("600.00");
+  }
+
   @Test
   @DisplayName(
       "Issue #301: StubBank covers pending ACCEPTED, 503 unavailable status, explicit AC04 refusal, and lost reversal ACK")
@@ -234,8 +299,12 @@ class Adr0001StubBankRecoveryIntegrationTests {
     // 1. Debit RESPONSE_LOST_AFTER_PROCESSING, then 503 on DEBIT GET -> ACCEPTED on CREDIT GET ->
     // completes once
     addFault(bankAId, "TIMEOUT", "DEBIT", "RESPONSE_LOST_AFTER_PROCESSING", 1);
-    bankA.setNextStatusResponse(503, null);
-    bankB.setNextStatusResponse(200, "ACCEPTED");
+    bankA.nextReply =
+        new StatusReply(
+            503,
+            """
+            {"code":"UNAVAILABLE","message":"Temporary 503"}
+            """);
 
     String idem1 = "key-301-edge-" + UUID.randomUUID();
     HttpResponse<String> created =
@@ -255,6 +324,14 @@ class Adr0001StubBankRecoveryIntegrationTests {
     assertThat(bankB.creditCount()).isZero();
 
     // DEBIT succeeds (200 COMPLETED), CREDIT returns 200 ACCEPTED -> stays UNKNOWN (RETRY_CREDIT)
+    bankB.nextReply =
+        new StatusReply(
+            200,
+            """
+            {"transactionId":"%s","direction":"CREDIT",
+             "status":"ACCEPTED","provenance":"SYNTHETIC"}
+            """
+                .formatted(txId1));
     HttpResponse<String> pending = postResolve(txId1);
     assertThat(pending.statusCode()).isEqualTo(200);
     assertThat(JsonPath.<String>read(pending.body(), "$.state")).isEqualTo("UNKNOWN");
@@ -296,7 +373,21 @@ class Adr0001StubBankRecoveryIntegrationTests {
     assertThat(bankA.balance("ACC-1")).isEqualByComparingTo("1000.00");
     assertThat(bankA.reversalCount()).isEqualTo(1);
 
-    // Second resolve: queries <txId>-rev?leg=CREDIT -> 200 COMPLETED -> finalizes REJECTED without
+    // An unrelated 404 must not resend the reversal, even under the same idempotency key.
+    bankA.nextReply =
+        new StatusReply(
+            404,
+            """
+            {"code":"NOT_FOUND","message":"No such route"}
+            """);
+    HttpResponse<String> uncertain = postResolve(txId2);
+    assertThat(JsonPath.<String>read(uncertain.body(), "$.state")).isEqualTo("UNKNOWN");
+    assertThat(JsonPath.<String>read(uncertain.body(), "$.pendingAction"))
+        .isEqualTo("REVERSE_DEBIT");
+    assertThat(bankA.postKeys).containsExactly(txId2 + "-debit", txId2 + "-rev");
+    assertThat(bankB.postKeys).containsExactly(txId2 + "-credit");
+
+    // Next resolve: queries <txId>-rev?leg=CREDIT -> 200 COMPLETED -> finalizes REJECTED without
     // double refund
     orderedStatusCalls.clear();
     HttpResponse<String> resolvedRev = postResolve(txId2);
@@ -432,6 +523,8 @@ class Adr0001StubBankRecoveryIntegrationTests {
         .formatted(fromInst, fromAcc, toInst, toAcc, amount, currency, ref);
   }
 
+  private record StatusReply(int status, String body) {}
+
   private static final class StubBank {
     private final String alias;
     private final List<String> orderedStatusCalls;
@@ -443,8 +536,9 @@ class Adr0001StubBankRecoveryIntegrationTests {
     private final AtomicInteger reversals = new AtomicInteger();
     private final HttpServer server;
     private long seq;
-    private volatile Integer overrideStatusCode;
-    private volatile String overridePaymentStatus;
+    private volatile StatusReply nextReply;
+    // Count attempts before idempotency replay can hide a duplicate POST.
+    private final List<String> postKeys = Collections.synchronizedList(new ArrayList<>());
 
     StubBank(String alias, Map<String, BigDecimal> initial, List<String> orderedStatusCalls)
         throws IOException {
@@ -468,13 +562,8 @@ class Adr0001StubBankRecoveryIntegrationTests {
       debits.set(0);
       credits.set(0);
       reversals.set(0);
-      overrideStatusCode = null;
-      overridePaymentStatus = null;
-    }
-
-    void setNextStatusResponse(int httpStatus, String paymentStatus) {
-      this.overrideStatusCode = httpStatus;
-      this.overridePaymentStatus = paymentStatus;
+      nextReply = null;
+      postKeys.clear();
     }
 
     synchronized BigDecimal balance(String account) {
@@ -502,6 +591,7 @@ class Adr0001StubBankRecoveryIntegrationTests {
       String path = exchange.getRequestURI().getPath();
       if ("POST".equals(exchange.getRequestMethod()) && "/finsim/v1/payments".equals(path)) {
         String key = exchange.getRequestHeaders().getFirst("Idempotency-Key");
+        postKeys.add(key);
         Map<String, Object> existing = key != null ? idempotentResponses.get(key) : null;
         if (existing != null) {
           writeJson(exchange, 200, existing);
@@ -553,23 +643,17 @@ class Adr0001StubBankRecoveryIntegrationTests {
         String query = exchange.getRequestURI().getQuery();
         String dir = query != null && query.startsWith("leg=") ? query.substring(4) : "";
 
-        Integer nextCode = overrideStatusCode;
-        String nextStatus = overridePaymentStatus;
-        if (nextCode != null) {
-          overrideStatusCode = null;
-          overridePaymentStatus = null;
-          orderedStatusCalls.add(alias + ":" + dir + ":" + nextCode);
-          if (nextCode >= 500) {
-            writeJson(
-                exchange, nextCode, Map.of("code", "UNAVAILABLE", "message", "Temporary 503"));
-            return;
+        StatusReply reply = nextReply;
+        if (reply != null) {
+          nextReply = null;
+          orderedStatusCalls.add(alias + ":" + dir + ":" + reply.status());
+          byte[] bytes = reply.body().getBytes(StandardCharsets.UTF_8);
+          exchange.getResponseHeaders().set("Content-Type", "application/json");
+          exchange.sendResponseHeaders(reply.status(), bytes.length == 0 ? -1 : bytes.length);
+          if (bytes.length > 0) {
+            exchange.getResponseBody().write(bytes);
           }
-          Map<String, Object> synthetic = new HashMap<>();
-          synthetic.put("transactionId", txId);
-          synthetic.put("direction", dir);
-          synthetic.put("status", nextStatus);
-          synthetic.put("provenance", "SYNTHETIC");
-          writeJson(exchange, nextCode, synthetic);
+          exchange.close();
           return;
         }
 

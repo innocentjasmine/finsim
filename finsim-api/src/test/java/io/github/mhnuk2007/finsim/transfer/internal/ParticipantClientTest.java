@@ -3,6 +3,7 @@ package io.github.mhnuk2007.finsim.transfer.internal;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.jsonPath;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
@@ -26,6 +27,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
@@ -34,6 +36,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 
 class ParticipantClientTest {
@@ -58,6 +61,14 @@ class ParticipantClientTest {
         "REF-" + transactionId,
         null,
         "SYNTHETIC");
+  }
+
+  private static String debitResult(String id, String status, String reference) {
+    return """
+    {"transactionId":"%s","direction":"DEBIT","provenance":"SYNTHETIC",
+     "status":"%s","participantReference":"%s"}
+    """
+        .formatted(id, status, reference);
   }
 
   @Test
@@ -119,10 +130,10 @@ class ParticipantClientTest {
     mockServer
         .expect(requestTo("http://localhost:9001/finsim/v1/payments"))
         .andExpect(method(HttpMethod.POST))
+        .andExpect(jsonPath("$.reversalOf").doesNotHaveJsonPath())
         .andRespond(
             withSuccess(
-                "{\"status\": \"COMPLETED\", \"participantReference\": \"PART-REF-99\"}",
-                MediaType.APPLICATION_JSON));
+                debitResult("tx-3", "COMPLETED", "PART-REF-99"), MediaType.APPLICATION_JSON));
 
     LegRequestPayload request =
         new LegRequestPayload(
@@ -144,8 +155,7 @@ class ParticipantClientTest {
         .andExpect(method(HttpMethod.POST))
         .andRespond(
             withSuccess(
-                "{\"status\": \"ACCEPTED\", \"participantReference\": \"ASYNC-REF-1\"}",
-                MediaType.APPLICATION_JSON));
+                debitResult("tx-4", "ACCEPTED", "ASYNC-REF-1"), MediaType.APPLICATION_JSON));
 
     LegRequestPayload request =
         new LegRequestPayload(
@@ -167,8 +177,7 @@ class ParticipantClientTest {
         .andExpect(method(HttpMethod.POST))
         .andRespond(
             withSuccess(
-                "{\"status\": \"PENDING\", \"participantReference\": \"PENDING-REF-1\"}",
-                MediaType.APPLICATION_JSON));
+                debitResult("tx-5", "PENDING", "PENDING-REF-1"), MediaType.APPLICATION_JSON));
 
     LegRequestPayload request =
         new LegRequestPayload(
@@ -190,7 +199,10 @@ class ParticipantClientTest {
         .andExpect(method(HttpMethod.POST))
         .andRespond(
             withSuccess(
-                "{\"status\": \"REJECTED\", \"reasonCode\": \"AM04\", \"participantReference\": \"REJ-1\"}",
+                """
+                {"transactionId":"tx-6","direction":"DEBIT","provenance":"SYNTHETIC",
+                 "status":"REJECTED","reasonCode":"AM04","participantReference":"REJ-1"}
+                """,
                 MediaType.APPLICATION_JSON));
 
     LegRequestPayload request =
@@ -213,7 +225,7 @@ class ParticipantClientTest {
         .andExpect(method(HttpMethod.POST))
         .andRespond(
             withSuccess(
-                "{\"status\": \"SOME_FUTURE_STATUS\", \"participantReference\": \"REF-UNKNOWN\"}",
+                debitResult("tx-7", "SOME_FUTURE_STATUS", "REF-UNKNOWN"),
                 MediaType.APPLICATION_JSON));
 
     LegRequestPayload request =
@@ -332,8 +344,7 @@ class ParticipantClientTest {
         .andExpect(method(HttpMethod.POST))
         .andRespond(
             withSuccess(
-                "{\"status\": \"COMPLETED\", \"participantReference\": \"DOCKER-OK\"}",
-                MediaType.APPLICATION_JSON));
+                debitResult("tx-11", "COMPLETED", "DOCKER-OK"), MediaType.APPLICATION_JSON));
 
     LegRequestPayload request =
         new LegRequestPayload(
@@ -456,13 +467,93 @@ class ParticipantClientTest {
     mockServer.verify();
   }
 
+  @ParameterizedTest
+  @CsvSource({
+    "other, CREDIT, SYNTHETIC, COMPLETED, transactionId",
+    "tx, DEBIT, SYNTHETIC, COMPLETED, direction",
+    "tx, CREDIT, REAL, COMPLETED, provenance",
+    "tx, CREDIT, SYNTHETIC, REJECTED, reasonCode",
+    "other, CREDIT, SYNTHETIC, REJECTED, transactionId",
+    "tx, DEBIT, SYNTHETIC, ACCEPTED, direction"
+  })
+  void invalidLegCannotConfirmPostOrQuery(
+      String id, String direction, String provenance, String status, String reason) {
+    String body =
+        """
+        {"transactionId":"%s","direction":"%s","provenance":"%s","status":"%s"}
+        """
+            .formatted(id, direction, provenance, status);
+    assertIndeterminateReply(200, body, reason);
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "200, ''",
+    "204, ''",
+    "200, '{'",
+    "200, '{}'",
+    "200, '{\"direction\":\"CREDIT\",\"status\":\"COMPLETED\",\"provenance\":\"SYNTHETIC\"}'",
+    "200, '{\"transactionId\":\"tx\",\"status\":\"COMPLETED\",\"provenance\":\"SYNTHETIC\"}'",
+    "200, '{\"transactionId\":\"tx\",\"direction\":\"CREDIT\",\"status\":\"COMPLETED\"}'",
+    "404, ''",
+    "404, 'not JSON'",
+    "404, '{\"code\":\"LEG_NOT_FOUND\",\"message\":42}'",
+    "404, '{\"code\":\"NOT_FOUND\",\"message\":\"Wrong route\"}'",
+    "404, '{\"code\":\"LEG_NOT_FOUND\"}'",
+    "404, '{\"code\":\"LEG_NOT_FOUND\",\"message\":\" \"}'",
+    "503, '{\"code\":\"LEG_NOT_FOUND\",\"message\":\"unavailable\"}'",
+    "422, 'malformed rejection'"
+  })
+  void ambiguousHttpRepliesNeverEstablishAnOutcome(int status, String body) {
+    assertIndeterminateReply(status, body, null);
+  }
+
+  private void assertIndeterminateReply(int status, String body, String reason) {
+    String base = "http://localhost:9001";
+    String url = base + "/finsim/v1/payments";
+    mockServer
+        .expect(requestTo(url))
+        .andExpect(method(HttpMethod.POST))
+        .andRespond(
+            withStatus(HttpStatusCode.valueOf(status))
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(body));
+    mockServer
+        .expect(requestTo(url + "/tx?leg=CREDIT"))
+        .andExpect(method(HttpMethod.GET))
+        .andRespond(
+            withStatus(HttpStatusCode.valueOf(status))
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(body));
+
+    PaymentCallOutcome outcome = client.applyLeg(base, "key-305-test", leg("tx"));
+    assertThat(outcome.status()).isEqualTo(CallStatus.TIMED_OUT);
+    assertThat(outcome.errorMessage()).isNotBlank();
+    var queryFailure =
+        assertThatThrownBy(() -> client.queryLegStatus(base, "tx", "CREDIT"))
+            .isInstanceOf(RestClientException.class);
+    if (reason != null) {
+      assertThat(outcome.errorMessage()).contains(reason);
+      queryFailure
+          .isInstanceOf(ParticipantClient.IndeterminateLegException.class)
+          .hasMessageContaining(reason);
+    }
+    mockServer.verify();
+  }
+
   @Test
-  @DisplayName("Issue #188: HTTP 404 on a status query still means 'no record' (Optional.empty)")
-  void notFoundStillReturnsEmpty() {
+  @DisplayName("Only a contractual 404 LEG_NOT_FOUND establishes absence")
+  void missingLegReturnsEmpty() {
     mockServer
         .expect(requestTo("http://localhost:9001/finsim/v1/payments/tx-r5?leg=CREDIT"))
         .andExpect(method(HttpMethod.GET))
-        .andRespond(withStatus(HttpStatus.NOT_FOUND));
+        .andRespond(
+            withStatus(HttpStatus.NOT_FOUND)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(
+                    """
+                    {"code":"LEG_NOT_FOUND","message":"No such leg"}
+                    """));
 
     assertThat(client.queryLegStatus("http://localhost:9001", "tx-r5", "CREDIT")).isEmpty();
     mockServer.verify();
