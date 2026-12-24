@@ -25,6 +25,7 @@ class FinSimCliTest {
   private final AtomicReference<String> lastQuery = new AtomicReference<>();
   private final AtomicReference<String> lastBody = new AtomicReference<>();
   private final AtomicReference<String> lastIdempotencyKey = new AtomicReference<>();
+  private final AtomicReference<String> lastAuthorization = new AtomicReference<>();
 
   @AfterEach
   void stopServer() {
@@ -44,6 +45,7 @@ class FinSimCliTest {
           lastRawPath.set(exchange.getRequestURI().getRawPath());
           lastQuery.set(exchange.getRequestURI().getRawQuery());
           lastIdempotencyKey.set(exchange.getRequestHeaders().getFirst("Idempotency-Key"));
+          lastAuthorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
           lastBody.set(
               new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
           byte[] bytes = responseBody.getBytes(StandardCharsets.UTF_8);
@@ -150,6 +152,67 @@ class FinSimCliTest {
         .contains("\"name\":\"My \\\"Bank\\\"\"")
         .contains("\"type\":\"BANK\"")
         .contains("\"capabilities\":[\"ACCOUNT_DEBIT\",\"ACCOUNT_CREDIT\",\"STATUS_QUERY\"]");
+  }
+
+  @Test
+  void adminTokenFlagSendsBearerHeaderWithoutPrintingToken() throws Exception {
+    String url = stubFinSim(201, "{\"id\":\"my-bank\"}");
+    String token = "test-admin-token-1234567890";
+
+    Result result =
+        run(
+            "register",
+            "--finsim",
+            url,
+            "--admin-token",
+            token,
+            "--id",
+            "my-bank",
+            "--name",
+            "My Bank",
+            "--base-url",
+            "http://localhost:9100",
+            "--capabilities",
+            "STATUS_QUERY");
+
+    assertThat(result.exit()).isZero();
+    assertThat(lastAuthorization.get()).isEqualTo("Bearer " + token);
+    assertThat(result.out()).doesNotContain(token);
+    assertThat(result.err()).doesNotContain(token);
+    assertThat(run("register", "--help").out()).contains("--admin-token").doesNotContain(token);
+  }
+
+  @Test
+  void adminTokenDefaultsFromEnvironmentVariable() throws Exception {
+    var field = FinSimCli.Connection.class.getDeclaredField("adminToken");
+    var option = field.getAnnotation(picocli.CommandLine.Option.class);
+
+    assertThat(option.names()).containsExactly("--admin-token");
+    assertThat(option.defaultValue()).isEqualTo("${env:FINSIM_ADMIN_TOKEN:-}");
+    assertThat(option.description()).noneMatch(text -> text.contains("${DEFAULT-VALUE}"));
+  }
+
+  @Test
+  void blankAdminTokenDoesNotSendAuthorizationHeader() throws Exception {
+    String url = stubFinSim(200, "[]");
+
+    Result result = run("institutions", "--finsim", url, "--admin-token", "   ");
+
+    assertThat(result.exit()).isZero();
+    assertThat(lastAuthorization.get()).isNull();
+  }
+
+  @Test
+  void adminDisabledErrorIsReadableAndDoesNotPrintToken() throws Exception {
+    String url = stubFinSim(403, "{\"code\":\"ADMIN_DISABLED\"}");
+    String token = "test-admin-token-1234567890";
+
+    Result result = run("fault", "clear", "--finsim", url, "--admin-token", token);
+
+    assertThat(result.exit()).isEqualTo(FinSimCli.EXIT_FAILED);
+    assertThat(lastAuthorization.get()).isEqualTo("Bearer " + token);
+    assertThat(result.err()).contains("403").contains("ADMIN_DISABLED").doesNotContain(token);
+    assertThat(result.out()).doesNotContain(token);
   }
 
   @Test

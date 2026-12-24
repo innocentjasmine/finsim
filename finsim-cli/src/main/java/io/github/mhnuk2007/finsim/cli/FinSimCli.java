@@ -53,8 +53,14 @@ public class FinSimCli implements Runnable {
         defaultValue = "${env:FINSIM_URL:-http://localhost:8080}")
     String finsimUrl;
 
+    @Option(
+        names = "--admin-token",
+        description = "Admin token for guarded routes (env FINSIM_ADMIN_TOKEN).",
+        defaultValue = "${env:FINSIM_ADMIN_TOKEN:-}")
+    String adminToken;
+
     FinSimClient client() {
-      return new FinSimClient(finsimUrl);
+      return new FinSimClient(finsimUrl, adminToken);
     }
   }
 
