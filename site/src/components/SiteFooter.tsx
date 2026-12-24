@@ -17,7 +17,7 @@ export function SiteFooter() {
           <p className="mt-3 max-w-[48ch] leading-relaxed">
             Open-source financial network simulator licensed under Apache 2.0. All simulated
             institutions, accounts, and balances carry{" "}
-            <code className="font-mono text-[var(--ink)]">&quot;provenance&quot;: &quot;SYNTHETIC&quot;</code>.
+            <code className="font-mono text-[var(--ink)] [overflow-wrap:anywhere]">&quot;provenance&quot;: &quot;SYNTHETIC&quot;</code>.
           </p>
         </div>
 

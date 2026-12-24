@@ -11,7 +11,7 @@ from urllib.parse import parse_qs, urlsplit
 from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
-WIDTHS = (360, 390, 768, 1024, 1363, 1366)
+WIDTHS = (320, 360, 390, 683, 768, 1024, 1363, 1366)
 SAMPLES = json.loads((ROOT / "site/src/lib/payment-example.json").read_text(encoding="utf-8"))
 
 
@@ -24,6 +24,25 @@ def check_width(page):
     if page.evaluate("document.documentElement.scrollWidth > window.innerWidth"):
         raise AssertionError("Page scrolls horizontally")
 
+
+
+def check_recorder_bounds(page, width):
+    bounds = page.evaluate(
+        """() => {
+          const tablist = document.querySelector('[role="tablist"][aria-label="ADR 0001 steps"]');
+          const pre = tablist.closest('section').querySelector('pre'); const panel = tablist.nextElementSibling;
+          const rect = (el) => { const r = el.getBoundingClientRect(); return [r.left, r.right]; };
+          return { tablist: rect(tablist), panel: rect(panel), pre: rect(pre),
+                   overflowX: getComputedStyle(pre).overflowX,
+                   scrollWidth: pre.scrollWidth, clientWidth: pre.clientWidth };
+        }"""
+    )
+    for name in ("tablist", "panel", "pre"):
+        left, right = bounds[name]
+        if left < -1 or right > width + 1:
+            raise AssertionError(f"Recorder {name} outside viewport {bounds}")
+    if bounds["overflowX"] not in ("auto", "scroll"):
+        raise AssertionError(f"Recorder example does not scroll internally {bounds}")
 
 def check_recorder(page, origin, theme):
     page.goto(origin)
@@ -44,6 +63,7 @@ def check_recorder(page, origin, theme):
                 tab.press("Enter")
                 expect(tab).to_have_attribute("aria-selected", "true")
                 check_width(page)
+                check_recorder_bounds(page, width)
                 if index >= 2:
                     continue
                 button = recorder.get_by_role("button", name="Copy code")
