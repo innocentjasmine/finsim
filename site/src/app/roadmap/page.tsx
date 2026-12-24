@@ -151,10 +151,11 @@ export default function RoadmapPage() {
           <section id="availability" className="scroll-mt-24 space-y-4">
             <h2 className="type-heading">Availability by interface</h2>
             <p className="max-w-[74ch]">Demo runs in your tab. Live API refers to a running server. Guarded actions depend on deployment settings. A dash means there is no dedicated command or view.</p>
-            <div className="overflow-x-auto">
+            <div className="min-w-0 max-w-full overflow-x-auto" role="region" aria-label="Availability by interface table" tabIndex={0}>
               <table className="min-w-[680px] w-full text-left text-sm">
+            <caption className="sr-only">Feature availability in Demo, Live API, CLI and Cockpit, with the next step for each feature</caption>
                 <thead><tr>{["Feature", "Demo", "Live API", "CLI", "Cockpit", "Next step"].map(h => (
-                  <th key={h} className="py-3 pr-4">{h}</th>
+                  <th key={h} scope="col" className="py-3 pr-4">{h}</th>
                 ))}</tr></thead>
                 <tbody>{INTERFACES.map(([name, demo, api, cli, ui, target]) => (
                   <tr key={name} className="border-t border-[var(--border)]">

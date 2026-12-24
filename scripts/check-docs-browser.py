@@ -80,6 +80,35 @@ def check_demo(page, origin):
         raise AssertionError(f"Unexpected Demo navigation from Quickstart {query}")
 
 
+def check_roadmap(page, origin):
+    page.goto(origin + "/roadmap/#availability")
+    page.set_viewport_size({"width": 360, "height": 850})
+    check_width(page)
+    region = page.get_by_role("region", name="Availability by interface table")
+    expect(region).to_be_visible()
+    headers = region.locator("thead th").all_inner_texts()
+    if headers != ["Feature", "Demo", "Live API", "CLI", "Cockpit", "Next step"]:
+        raise AssertionError(f"Roadmap availability headers changed: {headers}")
+    scopes = region.locator("thead th").evaluate_all("els => els.map(el => el.scope)")
+    if scopes != ["col"] * len(headers):
+        raise AssertionError(f"Roadmap headers must use scope=col: {scopes}")
+    if "Demo, Live API, CLI and Cockpit" not in region.locator("caption").inner_text():
+        raise AssertionError("Roadmap table caption missing")
+    rows = region.locator("tbody tr")
+    if rows.count() < 10:
+        raise AssertionError(f"Roadmap availability rows missing: {rows.count()}")
+    for i in range(rows.count()):
+        cells = rows.nth(i).locator("td")
+        if cells.count() != 5:
+            raise AssertionError(f"Roadmap row {i} must have 5 cells")
+        link = cells.nth(4).locator("a")
+        if link.count() != 1 or not link.get_attribute("href"):
+            raise AssertionError(f"Roadmap row {i} next step must be a link")
+    overflow = region.evaluate("el => getComputedStyle(el).overflowX")
+    if overflow not in ("auto", "scroll"):
+        raise AssertionError(f"Roadmap table must scroll internally on mobile: {overflow}")
+
+
 def run(origin):
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
@@ -92,6 +121,7 @@ def run(origin):
             try:
                 check_recorder(page, origin, theme)
                 check_demo(page, origin)
+                check_roadmap(page, origin)
                 print(f"Passed {theme} recorder, clipboard and Demo navigation checks")
             except Exception:
                 page.screenshot(path="docs-failure.png", full_page=True)
