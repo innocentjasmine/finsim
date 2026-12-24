@@ -70,6 +70,17 @@ def check_examples(spec, catalogue):
     snippet = catalogue.split("### 2.4 Fault Injection", 1)[1].split("```json")[1].split("```")[0]
     if fault != rule or json.loads(snippet) != rule:
         raise ValueError("Fault example differs from the offline scenario")
+    home = read("site/src/components/HomeInteractive.tsx")
+    keys = re.findall(r"Idempotency-Key: ([A-Za-z0-9_-]+)", home)
+    expected = [debit["transactionId"] + "-debit", credit["transactionId"] + "-credit"]
+    if keys != expected or len(set(keys)) != 2:
+        raise ValueError(f"Homepage idempotency keys must be distinct and stable: {keys}")
+    for leg in (debit, credit):
+        if leg.get("provenance") != "SYNTHETIC":
+            raise ValueError("Homepage payment legs must expose SYNTHETIC provenance")
+        broken = {k: v for k, v in leg.items() if k != "transactionId"}
+        if not list(Draft202012Validator(schema).iter_errors(broken)):
+            raise ValueError("PaymentLegRequest validation must reject a missing transactionId")
     print("Validated debit, credit and fault examples against OpenAPI and the scenario")
 
 
