@@ -78,6 +78,7 @@ class Page(HTMLParser):
         super().__init__()
         self.ids = set()
         self.links = []
+        self.text = []
         self.feed(read(path))
 
     def handle_starttag(self, tag, attrs):
@@ -86,6 +87,45 @@ class Page(HTMLParser):
             self.ids.add(attrs["id"])
         if tag == "a" and attrs.get("href"):
             self.links.append(attrs["href"])
+
+    def handle_data(self, data):
+        self.text.append(data)
+
+
+def check_fault_guide(spec):
+    # Validate against the contract schema and the rendered page, not exact prose,
+    # so rewording the guide does not break this check.
+    properties = spec["components"]["schemas"]["FaultRule"]["properties"]
+    stages = set(properties["stage"]["enum"])
+    expected_stages = {
+        "DEBIT", "DEBIT_SOURCE", "CREDIT", "CREDIT_DESTINATION", "RESOLVE_CREDIT",
+        "REVERSAL", "RESOLVE_REVERSAL", "ATM_DISPENSE", "QUERY_DISPENSE",
+        "COMPENSATE_UNFULFILLED",
+    }
+    if stages != expected_stages:
+        raise ValueError(f"FaultRule stage enum {sorted(stages)} != {sorted(expected_stages)}")
+    behaviors = set(properties["behavior"]["enum"])
+    if behaviors != {"BEFORE_PROCESSING", "RESPONSE_LOST_AFTER_PROCESSING"}:
+        raise ValueError(f"FaultRule behavior enum changed: {sorted(behaviors)}")
+    if "delayMs" not in properties:
+        raise ValueError("FaultRule schema no longer declares delayMs")
+    exported = OUT / "docs/fault-injection/index.html"
+    if not exported.exists():
+        raise ValueError("Build the site before checking the rendered fault guide")
+    text = " ".join(" ".join(Page(exported).text).split())
+    required = stages | behaviors | {
+        "delayMs", "FAULT_INJECTED", "UNKNOWN", "COMPLETED", "1 credit",
+    }
+    missing = sorted(token for token in required if token not in text)
+    if missing:
+        raise ValueError(f"Rendered fault guide is missing {missing}")
+    trace = text.index("FAULT_INJECTED")
+    if not trace < text.index("UNKNOWN", trace) < text.index("COMPLETED", trace):
+        raise ValueError("Rendered fault guide resolution trace is out of order")
+    sections = [text.index(token) for token in ("HTTP via Bash", "expect 201", "Cockpit / Demo")]
+    if sections != sorted(sections):
+        raise ValueError("Cockpit / Demo must follow the HTTP/CLI cleanup guidance")
+    print("Checked fault guide against the FaultRule schema and rendered output")
 
 
 def check_export():
@@ -121,4 +161,5 @@ if __name__ == "__main__":
     catalogue = read("docs/api-catalogue.md")
     check_catalogue(contract, catalogue)
     check_examples(contract, catalogue)
+    check_fault_guide(contract)
     check_export()
