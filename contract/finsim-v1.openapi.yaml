@@ -11,7 +11,10 @@ info:
       FinSim calls these endpoints.
     * **Network API** (`/api/v1/...`): implemented by FinSim. Developers and the CLI call these.
 
-    All mutating calls require an `Idempotency-Key` header.
+    Idempotency is operation-specific. Payment and authorization mutations require an
+    `Idempotency-Key`; catalogued registry operations use natural keys or resource
+    identities; fault-rule and simulation-control mutations do not promise replay
+    idempotency through an `Idempotency-Key` header. Check each operation before retrying.
     `transactionId` is a business identifier and is never an authentication credential.
     Every simulated entity carries `provenance: SYNTHETIC`.
 

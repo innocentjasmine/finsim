@@ -2,7 +2,11 @@
 
 Interactive frontend workbench for **FinSim** — visualize network topologies across selectable networks, register and join institutions with explicit capabilities, inject and atomically clear deterministic faults (`DELAY`, `TIMEOUT`, `DUPLICATE_DELIVERY` with optional workflow `stage` targeting, `RESPONSE_LOST_AFTER_PROCESSING` timeout behavior, optional PRNG `seed`, and `DELETE /api/v1/faults`), run transfers or chaos presets (including `Lost Ack After Processing ($50)` and `Test 409 Conflict`), inspect and advance simulated business time via the Virtual Clock header bar (`VirtualClockWidget`, with `Read-Only (Prod Guard)` awareness), inspect Two-Clocks (`virtualAt`, `TIME_ADVANCED`) execution trace waterfalls (with traversed `UNKNOWN` state and `Copy CLI`), share deep links via two-way URL query state (`?tab=&mode=&network=&tx=`), and resolve `UNKNOWN` transactions per ADR 0001.
 
-Fonts (`Space Grotesk` and `JetBrains Mono`) are bundled locally via `@fontsource/*` (`web/src/main.tsx`), and query-parameterized views set `noindex, follow` (`web/src/lib/robotsMeta.ts` + `deploy/caddy/Caddyfile` `X-Robots-Tag`) while keeping canonical `/cockpit/` indexable and WCAG AA compliant.
+Fonts (`Space Grotesk` and `JetBrains Mono`) are bundled locally via `@fontsource/*` (`web/src/main.tsx`), and query-parameterized views set `noindex, follow` (`web/src/lib/robotsMeta.ts` + `deploy/caddy/Caddyfile` `X-Robots-Tag`) while keeping canonical `/cockpit/` indexable.
+
+## Accessibility verification
+
+Accessibility is reviewed on a documented, limited scope rather than guaranteed across the entire application. As of 24 December 2026, the existing CI workflow runs automated smoke and build checks, but it does not establish full WCAG conformance or cover every view and assistive technology. Manual keyboard and contrast review remains required for the Cockpit, especially collapsed navigation, short/tablet layouts, light-theme controls, dialogs, disclosures, and dynamic trace graphs. Automated results and manual findings are linked from the [known limitations](../docs/known-limitations.md) and issue [#386](https://github.com/mhnuk2007/finsim/issues/386). See [#318](https://github.com/mhnuk2007/finsim/issues/318) for the tracked keyboard and screen-reader work.
 
 ## Quickstart (30 seconds — Zero Backend Required)
 

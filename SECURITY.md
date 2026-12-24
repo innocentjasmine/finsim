@@ -18,9 +18,9 @@ The `prod` profile (`application-prod.yml`, used by `docker-compose.prod.yml`) g
 | --- | --- | --- | --- |
 | `finsim.platform.admin-enabled` (`FINSIM_PLATFORM_ADMIN_ENABLED`) | `true` | `false` | `POST /api/v1/networks`, `POST /api/v1/institutions`, `PATCH /api/v1/institutions/{id}`, `POST /api/v1/networks/{networkId}/members`, `DELETE /api/v1/networks/{networkId}/members/{institutionId}` |
 | `finsim.platform.fault-injection-enabled` (`FINSIM_PLATFORM_FAULT_INJECTION_ENABLED`) | `true` | `false` | `POST /api/v1/faults`, `DELETE /api/v1/faults`, `DELETE /api/v1/faults/{faultId}` |
-| `finsim.simulation.control-enabled` (`FINSIM_SIMULATION_CONTROL_ENABLED`) | `true` | `false` | `POST /api/v1/clock/advance` (`403 SIMULATION_CONTROL_DISABLED`) |
+| `finsim.simulation.control-enabled` (`FINSIM_SIMULATION_CONTROL_ENABLED`) | `true` | `false` | `POST /api/v1/clock/advance`, `POST /api/v1/simulations/snapshots`, `POST /api/v1/simulations/snapshots/{snapshotId}/restore`, `POST /api/v1/simulations/reset` (`403 SIMULATION_CONTROL_DISABLED`) |
 
-When an admin toggle (`finsim.platform.*`) is `false`, its routes return `403` with error code `ADMIN_DISABLED` unless the request sends `Authorization: Bearer <token>` matching `finsim.platform.admin-token` (`FINSIM_ADMIN_TOKEN`). The token is optional, must be at least 32 characters, is compared in constant time, and is never logged. `POST /api/v1/clock/advance` is controlled solely by `finsim.simulation.control-enabled` and returns `403 SIMULATION_CONTROL_DISABLED` when disabled. Read-only `GET` routes are never guarded.
+When an admin toggle (`finsim.platform.*`) is `false`, its routes return `403` with error code `ADMIN_DISABLED` unless the request sends `Authorization: Bearer <token>` matching `finsim.platform.admin-token` (`FINSIM_ADMIN_TOKEN`). The token is optional, must be at least 32 characters, is compared in constant time, and is never logged. Mutating virtual-clock and simulation-lifecycle routes are controlled solely by `finsim.simulation.control-enabled` and return `403 SIMULATION_CONTROL_DISABLED` when disabled. Read-only `GET` routes are never guarded.
 
 ### What is still open
 

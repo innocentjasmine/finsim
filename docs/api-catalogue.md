@@ -69,6 +69,21 @@ Implemented by FinSim (`finsim-registry` and `finsim-api`) and called by develop
 
 Registration and network administration calls use natural-key idempotency instead of an `Idempotency-Key` header (see [`docs/registry.md`](registry.md)).
 
+### Idempotency and retry summary
+
+The `Idempotency-Key` header is operation-specific; an ignored header does not make an operation replay-safe.
+
+| Operation | `Idempotency-Key` | Retry guidance |
+|---|---|---|
+| `POST /api/v1/networks/{networkId}/transfers` | Required, 8–128 characters | Replaying the identical payload with the original key in the same run returns `200`; a changed payload returns `409 IDEMPOTENCY_CONFLICT`. Resolve `UNKNOWN` before retrying. |
+| `POST /api/v1/networks/{networkId}/atm/withdrawals` | Required | Reuse the original key for the withdrawal and reconcile an uncertain result. |
+| Authorization authorize/capture/void routes | Required | Reuse the original key and authorization identity; reconcile uncertain captures before further capture or void actions. |
+| `POST /api/v1/faults` | Ignored; no replay key | Repeated requests create fault-rule decisions separately. Verify the active rule list or remove duplicates instead of assuming retry idempotency. |
+| Registry create/register/member mutations | Not required; natural keys or existing resource IDs provide identity | An identical create/member operation may return the existing resource or `200`/`204`; conflicting definitions return `409`/`400` according to the route. |
+| Clock advance and snapshot/restore/reset mutations | No `Idempotency-Key` contract | Reconcile lifecycle status and return codes after a lost response; do not treat a transport timeout as a rollback. |
+
+The catalogue also records route-specific status codes below. An `Idempotency-Key` on a route without a documented replay guarantee is not an implementation contract.
+
 | Method & Path | Status | HTTP Statuses | Purpose & Notes |
 |---|---|---|---|
 | `POST /api/v1/institutions` | `[Implemented]` | `201`, `200`, `400`, `403`, `409` | Register an institution (identical repeat returns `200`; conflicting definition returns `409 INSTITUTION_ALREADY_EXISTS`; private `baseUrl` checks enforced; `403 ADMIN_DISABLED` when registry administration is disabled without `adminBearer`). |
