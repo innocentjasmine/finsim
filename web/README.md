@@ -6,7 +6,34 @@ Fonts (`Space Grotesk` and `JetBrains Mono`) are bundled locally via `@fontsourc
 
 ## Accessibility verification
 
-Accessibility is reviewed on a documented, limited scope rather than guaranteed across the entire application. As of 24 December 2026, the existing CI workflow runs automated smoke and build checks, but it does not establish full WCAG conformance or cover every view and assistive technology. Manual keyboard and contrast review remains required for the Cockpit, especially collapsed navigation, short/tablet layouts, light-theme controls, dialogs, disclosures, and dynamic trace graphs. Automated results and manual findings are linked from the [known limitations](../docs/known-limitations.md) and issue [#386](https://github.com/mhnuk2007/finsim/issues/386). See [#318](https://github.com/mhnuk2007/finsim/issues/318) for the tracked keyboard and screen-reader work.
+Accessibility is reviewed on a documented, limited scope rather than guaranteed across the entire application. **Last reviewed: 25 December 2026.**
+
+### Automated checks vs. manual testing
+
+- **Automated in CI (`web` job in `.github/workflows/ci.yml`):** `npm run typecheck`, `npm run test` (Vitest / React Testing Library), `npm run build`, and `docker build`. These verify component rendering, logic, and DOM queries—they do **not** run a browser accessibility scanner, compute color contrast, verify visual focus order, or test assistive technologies.
+- **Automated in CI (`documentation` job):** `scripts/check-docs-browser.py` runs Playwright Chromium checks (light and dark themes, keyboard activation, viewport widths, and layout containment) against the **public `site/` export only**; `/cockpit/` is stubbed in that job.
+- **Manual testing:** No end-to-end manual keyboard, contrast, or screen-reader audit is recorded as passing across all Cockpit views yet.
+
+### Current scope & status (25 December 2026)
+
+| Area | Views / themes / input methods | Verification type | Status |
+| --- | --- | --- | --- |
+| Cockpit components | Workbench, Fault Rules, Traces, Network, Virtual Clock header (jsdom via Vitest/RTL) | Automated unit/component tests | Passing in CI (does not test real layout, contrast, or focus trapping) |
+| Collapsed mobile drawer (`390px`) | Closed `#mobile-nav-drawer` (`src/App.tsx`), keyboard `Tab` | Manual review recorded in [#386](https://github.com/mhnuk2007/finsim/issues/386) | **Open gap:** hidden only with `-translate-x-full` (no `inert` / `hidden`), so offscreen links remain in tab order |
+| Active Workbench nav control | Light theme, normal text | Manual contrast check recorded in [#386](https://github.com/mhnuk2007/finsim/issues/386) | **Open gap:** measured `4.32:1` (below `4.5:1` AA threshold for normal text) |
+| Dialogs, disclosures, short/tablet layouts, dynamic trace graphs | All Cockpit views, light & dark themes, keyboard & touch | Manual review | **Not yet verified** |
+| Screen readers & assisted-user testing | NVDA / VoiceOver / TalkBack, speech control, zoom/reflow | Manual / assisted-user testing | **Not yet verified** |
+
+See [known limitations](../docs/known-limitations.md), the original review findings in [#386](https://github.com/mhnuk2007/finsim/issues/386), and the tracked keyboard and screen-reader work in [#318](https://github.com/mhnuk2007/finsim/issues/318) (plus [#374](https://github.com/mhnuk2007/finsim/issues/374) for accessible names and [#372](https://github.com/mhnuk2007/finsim/issues/372) for reduced motion).
+
+### Manual verification checklist
+
+Do **not** reinstate a broad WCAG AA conformance claim in this README until all three review areas below—**keyboard review**, **contrast review**, and **assisted-user / assistive-technology checks**—have been completed, fixed, and dated here:
+
+- [ ] **Keyboard review:** Tab order, visible focus, Escape/focus-return for dialogs and disclosures, and no offscreen focus inside the collapsed mobile drawer (`390px` and short/tablet viewports) across Workbench, Fault Rules, Traces, and Network views.
+- [ ] **Contrast review:** Measure text and control contrast (`>= 4.5:1` normal text, `>= 3:1` large text and UI components) in both **light** and **dark** themes, including active navigation items, badges, form controls, and dynamic trace/topology states.
+- [ ] **Reflow & motion:** Verify `320px` / `200%` zoom reflow and `prefers-reduced-motion` behavior across Cockpit views and trace graphs.
+- [ ] **Assisted-user / assistive-technology checks:** Exercise primary workflows (`Lost Ack After Processing ($50)` → `Resolve Transfer`, Fault Rules, Traces, Virtual Clock) with at least one screen reader and keyboard-only/speech navigation, recording the exact tools, views, themes, and date.
 
 ## Quickstart (30 seconds — Zero Backend Required)
 
