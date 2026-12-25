@@ -4,6 +4,8 @@
 
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![Status](https://img.shields.io/badge/status-pre--alpha-orange)](docs/roadmap.md)
+[![CI](https://github.com/mhnuk2007/finsim/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/mhnuk2007/finsim/actions/workflows/ci.yml)
+[![Conformance](https://github.com/mhnuk2007/finsim/actions/workflows/conformance.yml/badge.svg?branch=main)](https://github.com/mhnuk2007/finsim/actions/workflows/conformance.yml)
 
 **Live Website & Docs:** [finsim.mhnuk2007.tech](https://finsim.mhnuk2007.tech/) · **Interactive Cockpit (Demo Mode):** [finsim.mhnuk2007.tech/cockpit/](https://finsim.mhnuk2007.tech/cockpit/?tab=workbench&mode=demo&network=sandbox)
 
