@@ -424,4 +424,95 @@ class AtmWithdrawalIntegrationTests {
     HttpResponse<String> resolved2 = postResolve(txId2);
     assertThat(JsonPath.<String>read(resolved2.body(), "$.state")).isEqualTo("COMPLETED");
   }
+
+  @Test
+  @DisplayName(
+      "Issue #357: DUPLICATE_DELIVERY on QUERY_DISPENSE performs two idempotent status reads and records both without resending dispense")
+  void duplicateDeliveryOnQueryDispenseReadsStatusTwiceAndRecordsBoth() throws Exception {
+    when(participantClient.applyLeg(eq("http://localhost:9001"), any(), any()))
+        .thenReturn(PaymentCallOutcome.completed("deb-dup-query"));
+    when(participantClient.dispenseCash(eq("http://localhost:9005"), any(), any()))
+        .thenReturn(AtmCallOutcome.timedOut("Simulated ATM dispense timeout"));
+
+    HttpResponse<String> wdRes = postWithdrawal(randomKey(), "atm-01", "100.00");
+    assertThat(wdRes.statusCode()).isEqualTo(201);
+    String txId = JsonPath.read(wdRes.body(), "$.transactionId");
+    assertThat(JsonPath.<String>read(wdRes.body(), "$.state")).isEqualTo("UNKNOWN");
+    assertThat(JsonPath.<String>read(wdRes.body(), "$.pendingAction")).isEqualTo("QUERY_DISPENSE");
+
+    faultService.register(
+        new io.github.mhnuk2007.finsim.faults.FaultRuleDto(
+            null,
+            "atm-01",
+            io.github.mhnuk2007.finsim.sim.FaultType.DUPLICATE_DELIVERY,
+            null,
+            1.0,
+            1,
+            null,
+            "QUERY_DISPENSE",
+            null));
+
+    when(participantClient.queryAtmDispenseStatus("http://localhost:9005", txId))
+        .thenReturn(
+            Optional.of(
+                new AtmDispenseResponsePayload(
+                    "DISPENSE_DIAGNOSTICS_PENDING",
+                    "atm-01",
+                    txId,
+                    "USD",
+                    "100.00",
+                    "0.00",
+                    "100.00",
+                    "DIAGNOSTICS_PENDING",
+                    "ATM_HARDWARE_FAULT",
+                    "SYNTHETIC")))
+        .thenReturn(
+            Optional.of(
+                new AtmDispenseResponsePayload(
+                    "DISPENSE_STATUS_CONFIRMED",
+                    "atm-01",
+                    txId,
+                    "USD",
+                    "100.00",
+                    "100.00",
+                    "0.00",
+                    "DISPENSED",
+                    null,
+                    "SYNTHETIC")));
+
+    HttpResponse<String> resolved = postResolve(txId);
+    assertThat(resolved.statusCode()).isEqualTo(200);
+    assertThat(JsonPath.<String>read(resolved.body(), "$.state")).isEqualTo("COMPLETED");
+    assertThat(faultService.listActive()).isEmpty();
+
+    verify(participantClient, times(2)).queryAtmDispenseStatus("http://localhost:9005", txId);
+    verify(participantClient, times(1)).dispenseCash(eq("http://localhost:9005"), any(), any());
+
+    HttpResponse<String> traceRes = getTrace(txId);
+    assertThat(traceRes.statusCode()).isEqualTo(200);
+    List<Map<String, Object>> events = JsonPath.read(traceRes.body(), "$.events");
+    int faultIndex = -1;
+    List<Integer> queryCallIndices = new java.util.ArrayList<>();
+    for (int i = 0; i < events.size(); i++) {
+      Map<String, Object> ev = events.get(i);
+      if ("FAULT_INJECTED".equals(ev.get("kind")) && "query_dispense".equals(ev.get("stage"))) {
+        faultIndex = i;
+      }
+      if ("OUTBOUND_CALL".equals(ev.get("kind")) && "query_dispense".equals(ev.get("stage"))) {
+        queryCallIndices.add(i);
+      }
+    }
+    assertThat(faultIndex).isGreaterThanOrEqualTo(0);
+    assertThat(queryCallIndices).hasSize(2);
+    assertThat(queryCallIndices.get(0)).isGreaterThan(faultIndex);
+    assertThat(queryCallIndices.get(1)).isGreaterThan(queryCallIndices.get(0));
+    @SuppressWarnings("unchecked")
+    Map<String, Object> firstResponse =
+        (Map<String, Object>) events.get(queryCallIndices.get(0)).get("response");
+    @SuppressWarnings("unchecked")
+    Map<String, Object> secondResponse =
+        (Map<String, Object>) events.get(queryCallIndices.get(1)).get("response");
+    assertThat(firstResponse.get("status")).isEqualTo("DIAGNOSTICS_PENDING");
+    assertThat(secondResponse.get("status")).isEqualTo("DISPENSED");
+  }
 }

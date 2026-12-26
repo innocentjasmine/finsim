@@ -1048,6 +1048,38 @@ public class AtmWithdrawalOrchestrator {
           throw new IllegalStateException("Simulated timeout querying ATM status");
         } else if (decision.faultType() == FaultType.DELAY && decision.delayMs() > 0) {
           sleepQuietly(decision.delayMs());
+        } else if (decision.faultType() == FaultType.DUPLICATE_DELIVERY) {
+          long firstStart = System.currentTimeMillis();
+          Instant firstCallAt = clock.instant();
+          Optional<AtmDispenseResponsePayload> firstResult;
+          try {
+            firstResult =
+                participantClient.queryAtmDispenseStatus(atmInst.baseUrl(), transactionId);
+          } catch (RuntimeException ex) {
+            if (traceRecorder != null) {
+              traceRecorder.recordOutboundCall(
+                  transactionId,
+                  "query_dispense",
+                  atmInst.id(),
+                  Map.of("transactionId", transactionId),
+                  Map.of("error", String.valueOf(ex.getMessage())),
+                  System.currentTimeMillis() - firstStart,
+                  firstCallAt);
+            }
+            throw ex;
+          }
+          if (traceRecorder != null) {
+            traceRecorder.recordOutboundCall(
+                transactionId,
+                "query_dispense",
+                atmInst.id(),
+                Map.of("transactionId", transactionId),
+                firstResult.orElse(null),
+                System.currentTimeMillis() - firstStart,
+                firstCallAt);
+          }
+          start = System.currentTimeMillis();
+          callAt = clock.instant();
         }
       }
     }
