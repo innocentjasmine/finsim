@@ -14,6 +14,7 @@ import io.github.mhnuk2007.finsim.faults.FaultService;
 import io.github.mhnuk2007.finsim.ledger.LedgerDtos.JournalEntryView;
 import io.github.mhnuk2007.finsim.ledger.LedgerDtos.PostJournalCommand;
 import io.github.mhnuk2007.finsim.ledger.LedgerDtos.PostingLine;
+import io.github.mhnuk2007.finsim.ledger.LedgerExceptions.InsufficientAvailableBalanceException;
 import io.github.mhnuk2007.finsim.ledger.LedgerService;
 import io.github.mhnuk2007.finsim.registry.Capability;
 import io.github.mhnuk2007.finsim.registry.Institution;
@@ -220,6 +221,27 @@ public class TransferOrchestrator {
           ReasonCode.ROUTING_ERROR.code(),
           Emitter.FINSIM,
           ex.getMessage());
+    }
+
+    // 1b. Protect active authorization holds on customer accounts before external debit dispatch.
+    if (ledgerService != null && !settlesAuthorizationHold) {
+      try {
+        ledgerService.assertHoldSafeForDebit(
+            SimulationRunContext.resolveRunId(runContext), from, money);
+      } catch (InsufficientAvailableBalanceException ex) {
+        return createAndReject(
+            transactionId,
+            networkId,
+            idempotencyKey,
+            from,
+            to,
+            money,
+            request.reference(),
+            false,
+            ReasonCode.AM04.code(),
+            Emitter.FINSIM,
+            ex.getMessage());
+      }
     }
 
     // 2. Initialize Transfer aggregate in CREATED state, transition to ACCEPTED, then IN_PROGRESS
