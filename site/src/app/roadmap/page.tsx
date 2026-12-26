@@ -91,6 +91,12 @@ const AVAILABLE_M2 = [
     refText: "#58 / #305 / #342",
     extra: { label: "contract-v1.md", href: `${REPO_BLOB}/docs/contract-v1.md` },
   },
+  {
+    label: "ATM evidence & confirmDispense guards, hold protection, snapshot unresolved-transfer guard, stale IN_PROGRESS recovery, Flyway V14 journal/ATM invariants, and safe fault-seed validation",
+    href: `${REPO_PULLS}/406`,
+    refText: "#306 / #338 / #343–#346 / #401–#407",
+    extra: { label: "database.md", href: `${REPO_BLOB}/docs/database.md` },
+  },
 ];
 
 const INTERFACES = [
