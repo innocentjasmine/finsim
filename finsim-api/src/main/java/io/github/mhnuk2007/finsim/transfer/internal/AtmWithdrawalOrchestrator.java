@@ -235,7 +235,6 @@ public class AtmWithdrawalOrchestrator {
             now);
     transfer.accept("accepted", clock.instant());
     transfer.startProcessing("WITHDRAWAL_REQUESTED", clock.instant());
-    persistTransfer(transfer);
 
     AtmWithdrawalEntity withdrawal =
         AtmWithdrawalEntity.initiate(
@@ -245,7 +244,7 @@ public class AtmWithdrawalOrchestrator {
             money.amount(),
             money.currency(),
             now);
-    withdrawalRepository.save(withdrawal);
+    persistenceHelper.persistWithdrawal(transfer, withdrawal);
 
     if (traceRecorder != null) {
       traceRecorder.recordStage(transactionId, "WITHDRAWAL_REQUESTED", now);
@@ -1326,7 +1325,6 @@ public class AtmWithdrawalOrchestrator {
     Transfer transfer =
         Transfer.create(transactionId, networkId, idempotencyKey, from, to, money, reference, now);
     transfer.reject("validate_routing", reasonCode, emitter, details, now);
-    persistTransfer(transfer);
 
     AtmWithdrawalEntity withdrawal =
         AtmWithdrawalEntity.initiate(
@@ -1337,7 +1335,7 @@ public class AtmWithdrawalOrchestrator {
             money.currency(),
             now);
     withdrawal.updateHardwareState("NOT_ATTEMPTED", reasonCode, now);
-    withdrawalRepository.save(withdrawal);
+    persistenceHelper.persistWithdrawal(transfer, withdrawal);
 
     if (traceRecorder != null) {
       traceRecorder.recordStage(transactionId, "WITHDRAWAL_REQUESTED", now);

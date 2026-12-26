@@ -1,27 +1,38 @@
 package io.github.mhnuk2007.finsim;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.jayway.jsonpath.JsonPath;
+import io.github.mhnuk2007.finsim.core.AccountRef;
+import io.github.mhnuk2007.finsim.core.Money;
+import io.github.mhnuk2007.finsim.core.Transfer;
 import io.github.mhnuk2007.finsim.faults.FaultService;
+import io.github.mhnuk2007.finsim.simulation.SimulationLifecycleService;
+import io.github.mhnuk2007.finsim.transfer.internal.AtmWithdrawalEntity;
 import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient;
 import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient.AtmCallOutcome;
 import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient.AtmDispenseResponsePayload;
 import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient.LegResponsePayload;
 import io.github.mhnuk2007.finsim.transfer.internal.ParticipantClient.PaymentCallOutcome;
+import io.github.mhnuk2007.finsim.transfer.internal.TransferPersistenceHelper;
+import java.math.BigDecimal;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpRequest.BodyPublishers;
 import java.net.http.HttpResponse;
 import java.net.http.HttpResponse.BodyHandlers;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -29,10 +40,14 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -44,6 +59,9 @@ class AtmWithdrawalIntegrationTests {
 
   @MockitoBean ParticipantClient participantClient;
   @Autowired FaultService faultService;
+  @Autowired JdbcTemplate jdbc;
+  @Autowired SimulationLifecycleService lifecycle;
+  @Autowired TransferPersistenceHelper persistence;
 
   private final HttpClient http = HttpClient.newHttpClient();
 
@@ -95,6 +113,138 @@ class AtmWithdrawalIntegrationTests {
       builder.header("Idempotency-Key", key);
     }
     return http.send(builder.build(), BodyHandlers.ofString());
+  }
+
+  private HttpResponse<String> postTransfer(String key, String destination, String amount)
+      throws Exception {
+    String payload =
+        """
+        {"from":{"institutionId":"bank-a","accountReference":"ACC-1"},
+         "to":{"institutionId":"%s","accountReference":"TERMINAL"},
+         "money":{"amount":"%s","currency":"USD"},"reference":"ATM-WD"}
+        """
+            .formatted(destination, amount);
+    return http.send(
+        HttpRequest.newBuilder(
+                URI.create("http://localhost:" + port + "/api/v1/networks/sandbox/transfers"))
+            .header("Content-Type", "application/json")
+            .header("Idempotency-Key", key)
+            .POST(BodyPublishers.ofString(payload))
+            .build(),
+        BodyHandlers.ofString());
+  }
+
+  private static void assertConflict(HttpResponse<String> response) {
+    assertThat(response.statusCode()).isEqualTo(409);
+    assertThat(JsonPath.<String>read(response.body(), "$.code")).isEqualTo("IDEMPOTENCY_CONFLICT");
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void operationIsPartOfReplayIdentity(boolean withdrawalFirst) throws Exception {
+    String key = randomKey();
+    // A real transfer may also address an account named TERMINAL.
+    String destination = withdrawalFirst ? "atm-01" : "bank-b";
+    when(participantClient.applyLeg(any(), any(), any()))
+        .thenReturn(PaymentCallOutcome.completed("ack"));
+    when(participantClient.dispenseCash(any(), any(), any()))
+        .thenAnswer(
+            invocation -> {
+              var request =
+                  invocation.getArgument(2, ParticipantClient.AtmDispenseRequestPayload.class);
+              return AtmCallOutcome.completed(
+                  new AtmDispenseResponsePayload(
+                      "DISPENSE_STATUS_CONFIRMED",
+                      "atm-01",
+                      request.transactionId(),
+                      "USD",
+                      "10.00",
+                      "10.00",
+                      "0.00",
+                      "DISPENSED",
+                      null,
+                      "SYNTHETIC"));
+            });
+    var original =
+        withdrawalFirst
+            ? postWithdrawal(key, destination, "10.00")
+            : postTransfer(key, destination, "10.00");
+    assertThat(original.statusCode()).isEqualTo(201);
+    assertThat(JsonPath.<String>read(original.body(), "$.state")).isEqualTo("COMPLETED");
+    String txId = JsonPath.read(original.body(), "$.transactionId");
+    var before = financialEffects(txId);
+    clearInvocations(participantClient);
+
+    assertConflict(
+        withdrawalFirst
+            ? postTransfer(key, destination, "10.00")
+            : postWithdrawal(key, destination, "10.00"));
+    var replay =
+        withdrawalFirst
+            ? postWithdrawal(key, destination, "10.00000000")
+            : postTransfer(key, destination, "10.00000000");
+    assertThat(replay.statusCode()).isEqualTo(200);
+    assertThat(JsonPath.<String>read(replay.body(), "$.transactionId")).isEqualTo(txId);
+    assertThat(JsonPath.<String>read(replay.body(), "$.state")).isEqualTo("COMPLETED");
+    verifyNoInteractions(participantClient);
+    assertThat(financialEffects(txId)).isEqualTo(before);
+  }
+
+  private Map<String, Object> financialEffects(String txId) {
+    return jdbc.queryForMap(
+        """
+        SELECT (SELECT count(*) FROM transfers WHERE simulation_run_id = t.simulation_run_id) AS transfers,
+               (SELECT count(*) FROM atm_withdrawals WHERE simulation_run_id = t.simulation_run_id) AS withdrawals,
+               (SELECT count(*) FROM journal_postings WHERE simulation_run_id = t.simulation_run_id) AS postings,
+               (SELECT settled_balance FROM accounts WHERE simulation_run_id = t.simulation_run_id
+                  AND institution_id = 'bank-a' AND account_reference = 'ACC-1' AND currency = 'USD') AS balance
+          FROM transfers t WHERE t.id = ?
+        """,
+        txId);
+  }
+
+  @Test
+  void failedWithdrawalInsertDoesNotLeaveAReplayableTransfer() {
+    String txId = "tx-" + UUID.randomUUID();
+    Instant now = Instant.now();
+    var transfer =
+        Transfer.create(
+            txId,
+            "sandbox",
+            randomKey(),
+            new AccountRef("bank-a", "ACC-1"),
+            new AccountRef("atm-01", "TERMINAL"),
+            Money.of("10.00", "USD"),
+            "ATM-WD",
+            now);
+    // Only the companion row violates the positive amount constraint.
+    var invalid = AtmWithdrawalEntity.initiate(txId, "atm-01", BigDecimal.ZERO, "USD", now);
+
+    assertThatThrownBy(() -> persistence.persistWithdrawal(transfer, invalid))
+        .isInstanceOf(DataIntegrityViolationException.class)
+        .hasStackTraceContaining("chk_atm_withdrawals_requested_positive");
+    assertThat(
+            jdbc.queryForObject("SELECT count(*) FROM transfers WHERE id = ?", Integer.class, txId))
+        .isZero();
+  }
+
+  @Test
+  void rejectedWithdrawalOwnsTheKeyOnlyWithinItsRun() throws Exception {
+    String key = randomKey();
+    var rejected = postWithdrawal(key, "bank-b", "10.00");
+    assertThat(rejected.statusCode()).isEqualTo(201);
+    assertThat(JsonPath.<String>read(rejected.body(), "$.state")).isEqualTo("REJECTED");
+    assertConflict(postTransfer(key, "bank-b", "10.00"));
+    verifyNoInteractions(participantClient);
+
+    lifecycle.resetToBaseline();
+    when(participantClient.applyLeg(any(), any(), any()))
+        .thenReturn(PaymentCallOutcome.completed("ack"));
+    var fresh = postTransfer(key, "bank-b", "10.00");
+    assertThat(fresh.statusCode()).isEqualTo(201);
+    assertThat(JsonPath.<String>read(fresh.body(), "$.state")).isEqualTo("COMPLETED");
+    assertThat(JsonPath.<String>read(fresh.body(), "$.transactionId"))
+        .isNotEqualTo(JsonPath.<String>read(rejected.body(), "$.transactionId"));
   }
 
   private HttpResponse<String> postResolve(String txId) throws Exception {
@@ -250,6 +400,9 @@ class AtmWithdrawalIntegrationTests {
     // Retrying while UNKNOWN is blocked with 409 RECONCILIATION_REQUIRED
     HttpResponse<String> retryBlocked = postWithdrawal(key, "atm-01", "200.00");
     assertThat(retryBlocked.statusCode()).isEqualTo(409);
+    assertThat(JsonPath.<String>read(retryBlocked.body(), "$.code"))
+        .isEqualTo("RECONCILIATION_REQUIRED");
+    assertConflict(postTransfer(key, "atm-01", "200.00"));
     verify(participantClient, never())
         .applyLeg(eq("http://localhost:9001"), any(), argThat(p -> "CREDIT".equals(p.direction())));
 

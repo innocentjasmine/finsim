@@ -82,6 +82,8 @@ The `Idempotency-Key` header is operation-specific; an ignored header does not m
 | Registry create/register/member mutations | Not required; natural keys or existing resource IDs provide identity | An identical create/member operation may return the existing resource or `200`/`204`; conflicting definitions return `409`/`400` according to the route. |
 | Clock advance and snapshot/restore/reset mutations | No `Idempotency-Key` contract | Reconcile lifecycle status and return codes after a lost response; do not treat a transport timeout as a rollback. |
 
+Transfers and ATM withdrawals share a key namespace within each simulation run. Reusing a key across these operations returns `409 IDEMPOTENCY_CONFLICT` in either order, even when the payment fields match. For a retry of the same operation, equivalent amounts such as `10.00` and `10.00000000` match. A new run can reuse the key.
+
 The catalogue also records route-specific status codes below. An `Idempotency-Key` on a route without a documented replay guarantee is not an implementation contract.
 
 | Method & Path | Status | HTTP Statuses | Purpose & Notes |

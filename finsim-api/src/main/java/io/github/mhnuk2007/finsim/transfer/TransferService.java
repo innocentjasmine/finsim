@@ -215,8 +215,10 @@ public class TransferService {
 
   private TransferExecutionResult handleExisting(
       TransferEntity existing, String networkId, CreateTransferRequest request) {
-    // Verify request payload matches the original execution
-    if (!matchesRequest(existing, networkId, request)) {
+    // The destination can match a withdrawal exactly. Its companion row identifies the operation.
+    if (!matchesRequest(existing, networkId, request)
+        || (atmWithdrawalRepository != null
+            && atmWithdrawalRepository.existsById(existing.getId()))) {
       throw new IdempotencyConflictException(
           "Idempotency-Key '%s' was already used with a different request payload."
               .formatted(existing.getIdempotencyKey()));

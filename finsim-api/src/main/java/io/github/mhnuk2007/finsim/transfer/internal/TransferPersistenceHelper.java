@@ -22,24 +22,38 @@ public class TransferPersistenceHelper {
   private final TransferRepository transferRepository;
   private final TransferStageRepository stageRepository;
   private final SimulationRunContext runContext;
+  private final AtmWithdrawalRepository withdrawalRepository;
 
   @Autowired
   public TransferPersistenceHelper(
       TransferRepository transferRepository,
       TransferStageRepository stageRepository,
-      SimulationRunContext runContext) {
+      SimulationRunContext runContext,
+      AtmWithdrawalRepository withdrawalRepository) {
     this.transferRepository = transferRepository;
     this.stageRepository = stageRepository;
     this.runContext = runContext;
+    this.withdrawalRepository = withdrawalRepository;
   }
 
   public TransferPersistenceHelper(
       TransferRepository transferRepository, TransferStageRepository stageRepository) {
-    this(transferRepository, stageRepository, null);
+    this(transferRepository, stageRepository, null, null);
+  }
+
+  // Publish the run/key and its operation together, before any participant calls.
+  @Transactional
+  public void persistWithdrawal(Transfer transfer, AtmWithdrawalEntity withdrawal) {
+    saveTransfer(transfer);
+    withdrawalRepository.save(withdrawal);
   }
 
   @Transactional
   public void persistTransfer(Transfer transfer) {
+    saveTransfer(transfer);
+  }
+
+  private void saveTransfer(Transfer transfer) {
     Optional<TransferEntity> existingOpt = transferRepository.findById(transfer.getId());
     TransferEntity entity;
     boolean shouldIncrementVersion = false;
