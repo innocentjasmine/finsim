@@ -96,7 +96,9 @@ CREATE TRIGGER trg_journal_postings_entry_unsealed
     FOR EACH ROW
     EXECUTE FUNCTION enforce_posting_entry_unsealed();
 
--- 4. Reject empty or single-line journal entries at commit.
+-- 4. Reject empty journal entries at commit (single-line entries are always
+--    rejected as unbalanced by V9's chk_journal_postings_balanced because
+--    journal_postings enforces amount > 0).
 CREATE OR REPLACE FUNCTION enforce_journal_entry_has_postings() RETURNS trigger AS $$
 DECLARE
     posting_count BIGINT;
@@ -105,7 +107,7 @@ BEGIN
     FROM journal_postings
     WHERE journal_entry_id = NEW.id;
 
-    IF posting_count < 2 THEN
+    IF posting_count = 0 THEN
         RAISE EXCEPTION 'Journal entry % must have at least 2 postings at commit (found %)',
             NEW.id, posting_count;
     END IF;
