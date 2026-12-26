@@ -36,4 +36,11 @@ public interface TransferRepository extends JpaRepository<TransferEntity, String
 
   Optional<TransferEntity> findBySimulationRunIdAndIdempotencyKey(
       String simulationRunId, String idempotencyKey);
+
+  @Query(
+      value =
+          "SELECT count(*) FROM transfers WHERE simulation_run_id = :runId"
+              + " AND state NOT IN ('COMPLETED', 'REJECTED')",
+      nativeQuery = true)
+  long countUnresolvedByRunId(@Param("runId") String runId);
 }
