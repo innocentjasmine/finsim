@@ -83,9 +83,10 @@ export default function ArchitectureDocsPage() {
         <p className="mt-2 text-[var(--muted)]">
           PostgreSQL 17 stores transfers, append-only state history, registry records, fault rules,
           trace events, ATM withdrawal records, run-scoped double-entry ledger tables, simulation
-          snapshot/lifecycle metadata (<code className="font-mono">V10</code>), and card
-          authorizations (<code className="font-mono">V11</code>), and transfer history indexes (
-          <code className="font-mono">V12</code>) via Flyway migrations. Running{" "}
+          snapshot/lifecycle metadata (<code className="font-mono">V10</code>), card authorizations
+          (<code className="font-mono">V11</code>), transfer history indexes (
+          <code className="font-mono">V12</code>), and legacy table cleanup (
+          <code className="font-mono">V13</code>) via Flyway migrations. Running{" "}
           <code className="font-mono">docker compose up -d</code> boots PostgreSQL 17, the FinSim
           API, two Java sample banks (<code className="font-mono">bank-a</code> and{" "}
           <code className="font-mono">bank-b</code>), and the Java ATM participant (

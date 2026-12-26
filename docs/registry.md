@@ -73,7 +73,7 @@ The shared production administration guard uses `finsim.platform.admin-enabled`
 
 ## CLI
 
-These examples assume administration is enabled and both the API and your bank run on the host. For Compose, use the [service address](#seed-data) visible to the API. The operator token setting above belongs to the server. The CLI does not send it yet ([#280](https://github.com/mhnuk2007/finsim/issues/280)).
+These examples assume administration is enabled and both the API and your bank run on the host. For Compose, use the [service address](#seed-data) visible to the API. When the server requires an operator token, pass `--admin-token <token>` or set `FINSIM_ADMIN_TOKEN` (`#280` / `#388`).
 
 ```bash
 finsim register --id my-bank --name "My Bank" --base-url http://localhost:9100 \

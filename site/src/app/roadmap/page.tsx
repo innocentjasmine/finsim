@@ -80,10 +80,16 @@ const AVAILABLE_M2 = [
     extra: { label: "ADR 0008 accepted (#278)", href: `${REPO_BLOB}/docs/adr/0008-paginated-transfer-history-api.md` },
   },
   {
-    label: "Hosted prod registry/fault guards and optional bearer-token hardening",
-    href: `${REPO_PULLS}/262`,
-    refText: "#177 / #262 / #279",
+    label: "Hosted prod registry/fault guards, bearer-token hardening, and CLI --admin-token / FINSIM_ADMIN_TOKEN",
+    href: `${REPO_PULLS}/388`,
+    refText: "#177 / #280 / #388",
     extra: { label: "SECURITY.md", href: `${REPO_BLOB}/SECURITY.md` },
+  },
+  {
+    label: "Strict payment leg evidence validation (empty/mismatched replies stay UNKNOWN) & 4-bank Conformance CI",
+    href: `${REPO_PULLS}/342`,
+    refText: "#58 / #305 / #342",
+    extra: { label: "contract-v1.md", href: `${REPO_BLOB}/docs/contract-v1.md` },
   },
 ];
 
@@ -118,7 +124,6 @@ const PLANNED_M2 = [
   { label: "Interactive Cockpit ledger & balance inspector (unblocked on core ledger #258)", href: `${REPO_ISSUES}/211`, refText: "#211" },
   { label: "Cockpit NetworkView controls for network creation, status, and member removal (unblocked by #271)", href: `${REPO_ISSUES}/212`, refText: "#212" },
   { label: "Interactive Card Authorization, Partial Capture, Void & Expiry visualizer in Cockpit (unblocked by #296)", href: `${REPO_ISSUES}/213`, refText: "#213" },
-  { label: "CLI --admin-token / FINSIM_ADMIN_TOKEN support (#177 follow-up)", href: `${REPO_ISSUES}/280`, refText: "#280" },
   { label: "Hosted-demo transfer rate limits and prod DB cleanup (#177 follow-up)", href: `${REPO_ISSUES}/281`, refText: "#281" },
 ];
 
