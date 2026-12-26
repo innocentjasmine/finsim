@@ -195,4 +195,114 @@ class AtmWithdrawalOrchestratorTest {
             anyLong(),
             eq(NOW));
   }
+
+  @Test
+  @DisplayName(
+      "Issue #343: ignores out-of-order NOT_DISPENSED and DISPENSED confirmations before debit/dispense confirmation")
+  void ignoresOutOfOrderConfirmationsBeforeDebitConfirmation() {
+    for (String status : List.of("NOT_DISPENSED", "DISPENSED")) {
+      String txId = "tx-atm-343-" + status.toLowerCase();
+      Transfer transfer =
+          Transfer.reconstitute(
+              txId,
+              "sandbox",
+              "idem-" + txId,
+              TransferState.UNKNOWN,
+              "debit_source",
+              AccountRef.of("bank-a", "ACC-1"),
+              AccountRef.of("atm-01", "TERMINAL"),
+              Money.of("100.00", "USD"),
+              "ATM-343",
+              null,
+              null,
+              PendingAction.NONE,
+              false,
+              Provenance.SYNTHETIC,
+              List.of(),
+              NOW,
+              NOW,
+              1L);
+      AtmWithdrawalEntity withdrawal =
+          AtmWithdrawalEntity.initiate(txId, "atm-01", new BigDecimal("100.00"), "USD", NOW);
+      String dispensed = "DISPENSED".equals(status) ? "100.00" : "0.00";
+      String unfulfilled = "DISPENSED".equals(status) ? "0.00" : "100.00";
+
+      ParticipantClient.AtmDispenseResponsePayload notice =
+          new ParticipantClient.AtmDispenseResponsePayload(
+              "DISPENSE_STATUS_CONFIRMED",
+              "atm-01",
+              txId,
+              "USD",
+              "100.00",
+              dispensed,
+              unfulfilled,
+              status,
+              "NOT_DISPENSED".equals(status) ? "ATM_HARDWARE_FAULT" : null,
+              "SYNTHETIC");
+
+      AtmWithdrawalEntity result = orchestrator.confirmDispense(transfer, withdrawal, notice);
+
+      assertThat(result).isSameAs(withdrawal);
+      assertThat(transfer.getState()).isEqualTo(TransferState.UNKNOWN);
+      assertThat(transfer.getPendingAction()).isEqualTo(PendingAction.NONE);
+      assertThat(withdrawal.hasAuthoritativeOutcome()).isFalse();
+      assertThat(transfer.getStageHistory())
+          .anyMatch(s -> "DISPENSE_CONFIRMATION_OUT_OF_ORDER".equals(s.stage()));
+      verify(traceRecorder).recordStage(txId, "DISPENSE_CONFIRMATION_OUT_OF_ORDER", NOW);
+    }
+
+    verify(participantClient, never()).applyLeg(any(), any(), any());
+    verify(participantClient, never()).dispenseCash(any(), any(), any());
+    verify(withdrawalRepository, never()).save(any());
+  }
+
+  @Test
+  @DisplayName(
+      "Issue #343: settles valid confirmation once pendingAction is QUERY_DISPENSE and keeps identical repeat idempotent")
+  void settlesValidConfirmationWhenPendingDispenseAndIsIdempotentOnRepeat() {
+    String txId = "tx-atm-343-valid";
+    Transfer transfer =
+        Transfer.reconstitute(
+            txId,
+            "sandbox",
+            "idem-" + txId,
+            TransferState.UNKNOWN,
+            "atm_dispense",
+            AccountRef.of("bank-a", "ACC-1"),
+            AccountRef.of("atm-01", "TERMINAL"),
+            Money.of("100.00", "USD"),
+            "ATM-343-OK",
+            null,
+            null,
+            PendingAction.QUERY_DISPENSE,
+            false,
+            Provenance.SYNTHETIC,
+            List.of(),
+            NOW,
+            NOW,
+            1L);
+    AtmWithdrawalEntity withdrawal =
+        AtmWithdrawalEntity.initiate(txId, "atm-01", new BigDecimal("100.00"), "USD", NOW);
+    ParticipantClient.AtmDispenseResponsePayload notice =
+        new ParticipantClient.AtmDispenseResponsePayload(
+            "DISPENSE_STATUS_CONFIRMED",
+            "atm-01",
+            txId,
+            "USD",
+            "100.00",
+            "100.00",
+            "0.00",
+            "DISPENSED",
+            null,
+            "SYNTHETIC");
+
+    orchestrator.confirmDispense(transfer, withdrawal, notice);
+    assertThat(transfer.getState()).isEqualTo(TransferState.COMPLETED);
+    assertThat(withdrawal.hasAuthoritativeOutcome()).isTrue();
+
+    // Identical repeat is an idempotent no-op
+    AtmWithdrawalEntity repeated = orchestrator.confirmDispense(transfer, withdrawal, notice);
+    assertThat(repeated).isSameAs(withdrawal);
+    verify(participantClient, never()).applyLeg(any(), any(), any());
+  }
 }

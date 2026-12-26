@@ -626,6 +626,25 @@ public class AtmWithdrawalOrchestrator {
     if (transfer.getState() != TransferState.UNKNOWN) {
       return withdrawal;
     }
+    if (transfer.getPendingAction() != PendingAction.QUERY_DISPENSE) {
+      // Out-of-order notice before debit confirmation and an outstanding dispense request:
+      // keep diagnostic trace without compensating, moving cash, or terminating the withdrawal.
+      if (traceRecorder != null) {
+        traceRecorder.recordStage(
+            transfer.getId(), "DISPENSE_CONFIRMATION_OUT_OF_ORDER", clock.instant());
+      }
+      transfer.recordStage(
+          "DISPENSE_CONFIRMATION_OUT_OF_ORDER",
+          StageOutcome.UNKNOWN,
+          "Ignored out-of-order confirmation (%s dispensed=%s) while pendingAction=%s (debit/dispense not yet confirmed)"
+              .formatted(
+                  validated.status().name(),
+                  validated.dispensedAmount().toPlainString(),
+                  transfer.getPendingAction().name()),
+          clock.instant());
+      persistTransfer(transfer);
+      return withdrawal;
+    }
     Institution fromInst = registry.institution(transfer.getFrom().institutionId());
     handleConfirmedOutcome(transfer, withdrawal, fromInst, validated, notice.reasonCode());
     return withdrawalRepository.findById(transfer.getId()).orElse(withdrawal);
