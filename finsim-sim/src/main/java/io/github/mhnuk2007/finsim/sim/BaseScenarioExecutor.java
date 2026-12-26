@@ -54,7 +54,7 @@ public abstract class BaseScenarioExecutor implements ScenarioExecutor {
   public record LegQueryResult(
       String status, String reasonCode, String participantReference, Map<String, Object> rawBody) {}
 
-  /** Signals a non-404 participant status query failure (e.g., 5xx or transport timeout). */
+  /** Signals an inconclusive lookup, including a 404 without contractual proof of absence. */
   public static final class LegQueryFailedException extends RuntimeException {
     public LegQueryFailedException(String message) {
       super(message);

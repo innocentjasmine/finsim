@@ -29,6 +29,8 @@ Content-Type: application/json
 }
 HTTP 201
 [Asserts]
+jsonpath "$.transactionId" == "{{run}}-05a-rev"
+jsonpath "$.provenance" == "SYNTHETIC"
 jsonpath "$.status" == "COMPLETED"
 jsonpath "$.direction" == "CREDIT"
 
@@ -36,6 +38,9 @@ jsonpath "$.direction" == "CREDIT"
 GET {{base}}/finsim/v1/payments/{{run}}-05a-rev?leg=CREDIT
 HTTP 200
 [Asserts]
+jsonpath "$.direction" == "CREDIT"
+jsonpath "$.transactionId" == "{{run}}-05a-rev"
+jsonpath "$.provenance" == "SYNTHETIC"
 jsonpath "$.status" == "COMPLETED"
 
 # A second reversal of the same debit is refused

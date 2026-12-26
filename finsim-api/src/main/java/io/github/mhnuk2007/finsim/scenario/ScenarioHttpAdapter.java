@@ -1,5 +1,6 @@
 package io.github.mhnuk2007.finsim.scenario;
 
+import io.github.mhnuk2007.finsim.core.PaymentLegEvidence;
 import io.github.mhnuk2007.finsim.sim.BaseScenarioExecutor;
 import io.github.mhnuk2007.finsim.sim.ScenarioDefinition;
 import io.github.mhnuk2007.finsim.sim.ScenarioDefinition.AccountSpec;
@@ -11,6 +12,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.TreeMap;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
@@ -30,9 +32,15 @@ public final class ScenarioHttpAdapter extends BaseScenarioExecutor {
       String status,
       String reasonCode,
       String participantReference,
-      String provenance) {}
+      String provenance)
+      implements PaymentLegEvidence {}
 
   public record ErrorPayload(String code, String message) {}
+
+  private static final RestClient.ResponseSpec.ErrorHandler REJECT_REDIRECT =
+      (request, response) -> {
+        throw new RestClientException("Unexpected participant redirect");
+      };
 
   private final Map<String, String> participantBaseUrls;
   private final RestClient restClient;
@@ -87,34 +95,28 @@ public final class ScenarioHttpAdapter extends BaseScenarioExecutor {
               .contentType(MediaType.APPLICATION_JSON)
               .body(payload)
               .retrieve()
+              .onStatus(HttpStatusCode::is3xxRedirection, REJECT_REDIRECT)
               .body(LegResponsePayload.class);
-      if (res == null || res.status() == null || res.status().isBlank()) {
-        return LegDispatchResult.timedOut("Empty participant response");
+      var error =
+          PaymentLegEvidence.validationError(
+              res, (String) payload.get("transactionId"), (String) payload.get("direction"));
+      if (error.isPresent()) {
+        return LegDispatchResult.timedOut(error.get());
       }
-      String upper = res.status().toUpperCase();
-      if ("COMPLETED".equals(upper)) {
-        return LegDispatchResult.completed(res.participantReference());
-      }
-      if ("REJECTED".equals(upper)) {
-        return LegDispatchResult.rejected(
-            res.reasonCode() != null && !res.reasonCode().isBlank() ? res.reasonCode() : "REJECTED",
-            "Participant returned REJECTED");
-      }
-      return LegDispatchResult.timedOut("Participant returned status: " + res.status());
+      return switch (res.status()) {
+        case "COMPLETED" -> LegDispatchResult.completed(res.participantReference());
+        case "REJECTED" ->
+            LegDispatchResult.rejected(res.reasonCode(), "Participant returned REJECTED");
+        default -> LegDispatchResult.timedOut("Participant returned status: " + res.status());
+      };
     } catch (ResourceAccessException ex) {
       return LegDispatchResult.timedOut(ex.getMessage());
     } catch (RestClientResponseException ex) {
       int code = ex.getStatusCode().value();
       if (code == 422 || code == 400 || code == 409) {
-        try {
-          ErrorPayload err = ex.getResponseBodyAs(ErrorPayload.class);
-          return LegDispatchResult.rejected(
-              err != null && err.code() != null ? err.code() : "REJECTED",
-              err != null ? err.message() : ex.getMessage());
-        } catch (RestClientException ignored) {
-          String rawBody = ex.getResponseBodyAsString();
-          return LegDispatchResult.rejected(
-              "REJECTED", rawBody.isBlank() ? ex.getMessage() : rawBody);
+        ErrorPayload error = paymentError(ex);
+        if (error != null) {
+          return LegDispatchResult.rejected(error.code(), error.message());
         }
       }
       return LegDispatchResult.timedOut("HTTP " + code + ": " + ex.getMessage());
@@ -133,9 +135,16 @@ public final class ScenarioHttpAdapter extends BaseScenarioExecutor {
       String targetInstitution, String transactionId, String direction) {
     String url = statusEndpointForTrace(targetInstitution, transactionId, direction);
     try {
-      LegResponsePayload body = restClient.get().uri(url).retrieve().body(LegResponsePayload.class);
-      if (body == null) {
-        return Optional.empty();
+      LegResponsePayload body =
+          restClient
+              .get()
+              .uri(url)
+              .retrieve()
+              .onStatus(HttpStatusCode::is3xxRedirection, REJECT_REDIRECT)
+              .body(LegResponsePayload.class);
+      var error = PaymentLegEvidence.validationError(body, transactionId, direction);
+      if (error.isPresent()) {
+        throw new LegQueryFailedException(error.get());
       }
       Map<String, Object> raw = new LinkedHashMap<>();
       raw.put("transactionId", body.transactionId());
@@ -152,12 +161,33 @@ public final class ScenarioHttpAdapter extends BaseScenarioExecutor {
           new LegQueryResult(body.status(), body.reasonCode(), body.participantReference(), raw));
     } catch (RestClientResponseException ex) {
       if (ex.getStatusCode().value() == 404) {
-        return Optional.empty();
+        // An empty result can authorize a resend. A generic 404 is inconclusive.
+        ErrorPayload error = paymentError(ex);
+        if (error != null && "LEG_NOT_FOUND".equals(error.code())) {
+          return Optional.empty();
+        }
       }
       throw new LegQueryFailedException(
           "HTTP " + ex.getStatusCode().value() + ": " + ex.getMessage(), ex);
     } catch (RestClientException ex) {
       throw new LegQueryFailedException(ex.getMessage(), ex);
+    }
+  }
+
+  private static ErrorPayload paymentError(RestClientResponseException ex) {
+    try {
+      // Decoding straight into String fields would coerce numbers into valid-looking evidence.
+      Map<?, ?> body = ex.getResponseBodyAs(Map.class);
+      if (body != null
+          && body.get("code") instanceof String code
+          && !code.isBlank()
+          && body.get("message") instanceof String message
+          && !message.isBlank()) {
+        return new ErrorPayload(code, message);
+      }
+      return null;
+    } catch (RestClientException | IllegalStateException invalidBody) {
+      return null;
     }
   }
 
