@@ -22,12 +22,16 @@ import io.github.mhnuk2007.finsim.transfer.internal.TransferStageEntity;
 import io.github.mhnuk2007.finsim.transfer.internal.TransferStageRepository;
 import io.github.mhnuk2007.finsim.transfer.internal.TransferTraceRecorder;
 import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -136,6 +140,39 @@ public class TransferService {
   @Autowired(required = false)
   private AuthorizationCaptureResolution authorizationCaptureResolution;
 
+  @Autowired(required = false)
+  private Clock clock;
+
+  @Value("${finsim.transfer.stale-in-progress-after:PT30S}")
+  private Duration staleInProgressAfter = Duration.ofSeconds(30);
+
+  private Instant now() {
+    return (clock != null ? clock : Clock.systemUTC()).instant();
+  }
+
+  private Duration effectiveStaleAfter() {
+    return staleInProgressAfter != null && !staleInProgressAfter.isNegative()
+        ? staleInProgressAfter
+        : Duration.ofSeconds(30);
+  }
+
+  private boolean isStaleInProgress(TransferEntity entity, Instant currentTime) {
+    if (entity.getState() != TransferState.IN_PROGRESS || entity.getUpdatedAt() == null) {
+      return false;
+    }
+    return !entity.getUpdatedAt().isAfter(currentTime.minus(effectiveStaleAfter()));
+  }
+
+  private String describeStaleEvidence(TransferEntity entity, Instant currentTime) {
+    Duration age =
+        entity.getUpdatedAt() != null
+            ? Duration.between(entity.getUpdatedAt(), currentTime)
+            : Duration.ZERO;
+    String stage = entity.getCurrentStage() != null ? entity.getCurrentStage() : "unknown";
+    return "age=%ds, lastStage=%s, runId=%s"
+        .formatted(Math.max(0L, age.getSeconds()), stage, entity.getSimulationRunId());
+  }
+
   /**
    * Executes or replays a transfer on a network with strict idempotency guarantees.
    *
@@ -185,11 +222,18 @@ public class TransferService {
               .formatted(existing.getIdempotencyKey()));
     }
 
-    // If the transfer is in UNKNOWN state, retrying is strictly blocked until resolved
+    // If the transfer is in UNKNOWN state (or stale IN_PROGRESS), retrying is blocked until
+    // resolved.
     if (existing.getState() == TransferState.UNKNOWN) {
       throw new ReconciliationRequiredException(
           "Transfer '%s' outcome is UNKNOWN and must be resolved before retrying."
               .formatted(existing.getId()));
+    }
+    Instant currentTime = now();
+    if (isStaleInProgress(existing, currentTime)) {
+      throw new ReconciliationRequiredException(
+          "Transfer '%s' is stale IN_PROGRESS (%s) and must be resolved before retrying."
+              .formatted(existing.getId(), describeStaleEvidence(existing, currentTime)));
     }
 
     // Replay of an identical request
@@ -239,6 +283,54 @@ public class TransferService {
           transferRepository
               .findById(transactionId)
               .orElseThrow(() -> new TransferNotFoundException(transactionId));
+      if (entity.getState() == TransferState.IN_PROGRESS) {
+        Instant currentTime = now();
+        if (!isStaleInProgress(entity, currentTime)) {
+          throw new TransferNotResolvableException(
+              "Transfer '%s' is still IN_PROGRESS (%s) and cannot be reclaimed yet."
+                  .formatted(transactionId, describeStaleEvidence(entity, currentTime)));
+        }
+        String evidence = describeStaleEvidence(entity, currentTime);
+        int claimed =
+            transferRepository.claimStaleInProgress(
+                transactionId,
+                TransferState.IN_PROGRESS,
+                TransferState.UNKNOWN,
+                currentTime.minus(effectiveStaleAfter()),
+                entity.getVersion(),
+                currentTime);
+        entity =
+            transferRepository
+                .findById(transactionId)
+                .orElseThrow(() -> new TransferNotFoundException(transactionId));
+        if (claimed == 0) {
+          List<TransferStageEntity> latestStages =
+              stageRepository.findByTransferIdOrderByIdAsc(transactionId);
+          return entity.toDomain(latestStages);
+        }
+        if (traceRecorder != null) {
+          traceRecorder.recordStage(transactionId, "stale_recovery", currentTime);
+          traceRecorder.recordStateChange(
+              transactionId,
+              "stale_recovery",
+              TransferState.IN_PROGRESS,
+              TransferState.UNKNOWN,
+              currentTime);
+        }
+        List<TransferStageEntity> claimedStages =
+            stageRepository.findByTransferIdOrderByIdAsc(transactionId);
+        Transfer claimedTransfer = entity.toDomain(claimedStages);
+        claimedTransfer.recordStage(
+            "stale_recovery",
+            io.github.mhnuk2007.finsim.core.StageOutcome.UNKNOWN,
+            "Claimed stale IN_PROGRESS attempt for reconciliation (" + evidence + ")",
+            currentTime);
+        orchestrator.persistTransfer(claimedTransfer);
+        entity =
+            transferRepository
+                .findById(transactionId)
+                .orElseThrow(() -> new TransferNotFoundException(transactionId));
+      }
       List<TransferStageEntity> stages =
           stageRepository.findByTransferIdOrderByIdAsc(transactionId);
       Transfer transfer = entity.toDomain(stages);
@@ -247,7 +339,7 @@ public class TransferService {
       }
       if (transfer.getState() != TransferState.UNKNOWN) {
         throw new TransferNotResolvableException(
-            "Transfer '%s' is in state '%s' and cannot be resolved (only UNKNOWN transfers can be resolved)."
+            "Transfer '%s' is in state '%s' and cannot be resolved (only UNKNOWN or stale IN_PROGRESS transfers can be resolved)."
                 .formatted(transactionId, transfer.getState()));
       }
       try {

@@ -448,6 +448,32 @@ public class TransferOrchestrator {
       return transfer;
     }
 
+    // Issue #306: If a previous attempt already committed the single-step ':settle' journal
+    // entry before crashing prior to the final transfer save, complete in place without
+    // contacting participants or emitting duplicate ':debit' / ':credit' entries.
+    if (ledgerService != null) {
+      String settleKey = transfer.getId() + ":settle";
+      String runId = SimulationRunContext.resolveRunId(runContext);
+      boolean alreadySettledInLedger =
+          ledgerService.listEntriesForTransaction(runId, transfer.getId()).stream()
+              .anyMatch(e -> settleKey.equals(e.idempotencyKey()));
+      if (alreadySettledInLedger) {
+        Instant resolvedAt = clock.instant();
+        transfer.complete("resolve", resolvedAt);
+        if (traceRecorder != null) {
+          traceRecorder.recordStage(transfer.getId(), "stale_ledger_recovery", resolvedAt);
+          traceRecorder.recordStateChange(
+              transfer.getId(),
+              "stale_ledger_recovery",
+              TransferState.UNKNOWN,
+              TransferState.COMPLETED,
+              resolvedAt);
+        }
+        persistTransfer(transfer);
+        return transfer;
+      }
+    }
+
     Institution fromInst;
     try {
       fromInst = registry.institution(transfer.getFrom().institutionId());

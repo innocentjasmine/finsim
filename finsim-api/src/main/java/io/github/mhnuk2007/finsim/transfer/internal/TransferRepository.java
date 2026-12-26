@@ -1,10 +1,14 @@
 package io.github.mhnuk2007.finsim.transfer.internal;
 
+import io.github.mhnuk2007.finsim.core.TransferState;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
 
 public interface TransferRepository extends JpaRepository<TransferEntity, String> {
 
@@ -43,4 +47,18 @@ public interface TransferRepository extends JpaRepository<TransferEntity, String
               + " AND state NOT IN ('COMPLETED', 'REJECTED')",
       nativeQuery = true)
   long countUnresolvedByRunId(@Param("runId") String runId);
+
+  @Modifying(clearAutomatically = true, flushAutomatically = true)
+  @Transactional
+  @Query(
+      "UPDATE TransferEntity t SET t.state = :unknown, t.updatedAt = :now, t.version = t.version + 1"
+          + " WHERE t.id = :id AND t.state = :inProgress AND t.updatedAt <= :staleBefore"
+          + " AND t.version = :expectedVersion")
+  int claimStaleInProgress(
+      @Param("id") String id,
+      @Param("inProgress") TransferState inProgress,
+      @Param("unknown") TransferState unknown,
+      @Param("staleBefore") Instant staleBefore,
+      @Param("expectedVersion") Long expectedVersion,
+      @Param("now") Instant now);
 }
