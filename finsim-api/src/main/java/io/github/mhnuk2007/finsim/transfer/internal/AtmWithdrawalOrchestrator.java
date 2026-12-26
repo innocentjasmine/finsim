@@ -475,6 +475,19 @@ public class AtmWithdrawalOrchestrator {
     AtmDispenseResponsePayload payload = atmStatusOpt.get();
     DispenseConservation validated;
     try {
+      if (!transfer.getId().equals(payload.transactionId())) {
+        throw new IllegalArgumentException(
+            "ATM dispense status transactionId '%s' does not match withdrawal '%s'"
+                .formatted(payload.transactionId(), transfer.getId()));
+      }
+      if (!withdrawal.getTerminalId().equals(payload.terminalId())) {
+        throw new IllegalArgumentException(
+            "ATM dispense status terminalId '%s' does not match withdrawal terminal '%s'"
+                .formatted(payload.terminalId(), withdrawal.getTerminalId()));
+      }
+      if (!"SYNTHETIC".equals(payload.provenance())) {
+        throw new IllegalArgumentException("ATM dispense status requires SYNTHETIC provenance");
+      }
       AtmDispenseStatus parsedStatus =
           AtmDispenseStatus.valueOf(payload.status().trim().toUpperCase());
       validated =
@@ -484,6 +497,11 @@ public class AtmWithdrawalOrchestrator {
               payload.unfulfilledAmount(),
               payload.currency(),
               parsedStatus);
+      if (validated.requestedAmount().compareTo(withdrawal.getRequestedAmount()) != 0
+          || !validated.currency().equals(withdrawal.getCurrency())) {
+        throw new IllegalArgumentException(
+            "ATM dispense status requested amount/currency disagrees with original withdrawal");
+      }
     } catch (Exception ex) {
       withdrawal.markConflictingOutcome(ReasonCode.ATM_CONFLICTING_OUTCOME.code(), clock.instant());
       withdrawalRepository.save(withdrawal);
@@ -1102,8 +1120,22 @@ public class AtmWithdrawalOrchestrator {
         }
       }
     }
-    Optional<AtmDispenseResponsePayload> result =
-        participantClient.queryAtmDispenseStatus(atmInst.baseUrl(), transactionId);
+    Optional<AtmDispenseResponsePayload> result;
+    try {
+      result = participantClient.queryAtmDispenseStatus(atmInst.baseUrl(), transactionId);
+    } catch (RuntimeException ex) {
+      if (traceRecorder != null) {
+        traceRecorder.recordOutboundCall(
+            transactionId,
+            "query_dispense",
+            atmInst.id(),
+            Map.of("transactionId", transactionId),
+            Map.of("error", String.valueOf(ex.getMessage())),
+            System.currentTimeMillis() - start,
+            callAt);
+      }
+      throw ex;
+    }
     if (traceRecorder != null) {
       traceRecorder.recordOutboundCall(
           transactionId,

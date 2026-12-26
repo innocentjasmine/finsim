@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -304,5 +305,164 @@ class AtmWithdrawalOrchestratorTest {
     AtmWithdrawalEntity repeated = orchestrator.confirmDispense(transfer, withdrawal, notice);
     assertThat(repeated).isSameAs(withdrawal);
     verify(participantClient, never()).applyLeg(any(), any(), any());
+  }
+
+  @Test
+  @DisplayName(
+      "Issue #338: inconclusive or mismatched ATM dispense status keeps withdrawal UNKNOWN / QUERY_DISPENSE without compensating")
+  void inconclusiveAndMismatchedStatusRepliesStayUnknownWithoutCompensation() {
+    when(faultService.evaluateOutboundCall("atm-01", "query_dispense"))
+        .thenReturn(FaultDecision.none());
+
+    String txId = "tx-atm-338-indet";
+    Transfer transfer = unknownAtmTransfer(txId, PendingAction.QUERY_DISPENSE, "200.00");
+    AtmWithdrawalEntity withdrawal =
+        AtmWithdrawalEntity.initiate(txId, "atm-01", new BigDecimal("200.00"), "USD", NOW);
+
+    // 1. Empty/inconclusive status throws IndeterminateAtmStatusException -> stays UNKNOWN, no
+    // credit
+    when(participantClient.queryAtmDispenseStatus("http://atm-01:9005", txId))
+        .thenThrow(
+            new ParticipantClient.IndeterminateAtmStatusException(
+                "ATM participant returned an empty or missing dispense status"));
+
+    Transfer afterEmpty = orchestrator.resolve(transfer, withdrawal);
+    assertThat(afterEmpty.getState()).isEqualTo(TransferState.UNKNOWN);
+    assertThat(afterEmpty.getPendingAction()).isEqualTo(PendingAction.QUERY_DISPENSE);
+    assertThat(withdrawal.hasAuthoritativeOutcome()).isFalse();
+    verify(participantClient, never()).applyLeg(any(), any(), any());
+    verify(participantClient, never()).dispenseCash(any(), any(), any());
+    verify(traceRecorder)
+        .recordOutboundCall(
+            eq(txId),
+            eq("query_dispense"),
+            eq("atm-01"),
+            eq(Map.of("transactionId", txId)),
+            eq(Map.of("error", "ATM participant returned an empty or missing dispense status")),
+            anyLong(),
+            eq(NOW));
+
+    // 2. Subsequent valid DISPENSED recovers cleanly with zero adjustment credits
+    AtmDispenseResponsePayload validFull =
+        new AtmDispenseResponsePayload(
+            "DISPENSE_STATUS_CONFIRMED",
+            "atm-01",
+            txId,
+            "USD",
+            "200.00",
+            "200.00",
+            "0.00",
+            "DISPENSED",
+            null,
+            "SYNTHETIC");
+    doReturn(Optional.of(validFull))
+        .when(participantClient)
+        .queryAtmDispenseStatus("http://atm-01:9005", txId);
+
+    Transfer completed = orchestrator.resolve(transfer, withdrawal);
+    assertThat(completed.getState()).isEqualTo(TransferState.COMPLETED);
+    verify(participantClient, never()).applyLeg(any(), any(), any());
+    verify(participantClient, never()).dispenseCash(any(), any(), any());
+
+    // 3. Mismatched terminalId keeps withdrawal UNKNOWN / QUERY_DISPENSE (needsManualReview=true)
+    String txMismatch = "tx-atm-338-mismatch";
+    Transfer tMismatch = unknownAtmTransfer(txMismatch, PendingAction.QUERY_DISPENSE, "200.00");
+    AtmWithdrawalEntity wMismatch =
+        AtmWithdrawalEntity.initiate(txMismatch, "atm-01", new BigDecimal("200.00"), "USD", NOW);
+    when(participantClient.queryAtmDispenseStatus("http://atm-01:9005", txMismatch))
+        .thenReturn(
+            Optional.of(
+                new AtmDispenseResponsePayload(
+                    "DISPENSE_STATUS_CONFIRMED",
+                    "atm-other",
+                    txMismatch,
+                    "USD",
+                    "200.00",
+                    "200.00",
+                    "0.00",
+                    "DISPENSED",
+                    null,
+                    "SYNTHETIC")));
+
+    Transfer afterMismatch = orchestrator.resolve(tMismatch, wMismatch);
+    assertThat(afterMismatch.getState()).isEqualTo(TransferState.UNKNOWN);
+    assertThat(afterMismatch.getPendingAction()).isEqualTo(PendingAction.QUERY_DISPENSE);
+    assertThat(afterMismatch.isNeedsManualReview()).isTrue();
+    verify(participantClient, never()).applyLeg(any(), any(), any());
+  }
+
+  @Test
+  @DisplayName(
+      "Issue #338: preserves partial dispense ($80/$120 adjustment) and genuine 404 LEG_NOT_FOUND full compensation")
+  void preservesPartialDispenseAndGenuineLegNotFoundBranches() {
+    when(faultService.evaluateOutboundCall(any(), any())).thenReturn(FaultDecision.none());
+
+    // 1. Confirmed $80 partial dispense on $200 withdrawal -> single $120 adjustment credit
+    String txPartial = "tx-atm-338-partial";
+    Transfer tPartial = unknownAtmTransfer(txPartial, PendingAction.QUERY_DISPENSE, "200.00");
+    AtmWithdrawalEntity wPartial =
+        AtmWithdrawalEntity.initiate(txPartial, "atm-01", new BigDecimal("200.00"), "USD", NOW);
+    when(participantClient.queryAtmDispenseStatus("http://atm-01:9005", txPartial))
+        .thenReturn(
+            Optional.of(
+                new AtmDispenseResponsePayload(
+                    "DISPENSE_STATUS_CONFIRMED",
+                    "atm-01",
+                    txPartial,
+                    "USD",
+                    "200.00",
+                    "80.00",
+                    "120.00",
+                    "PARTIALLY_DISPENSED",
+                    "ATM_HARDWARE_FAULT",
+                    "SYNTHETIC")));
+    when(participantClient.applyLeg(
+            eq("http://bank-a:9001"), eq(wPartial.getAdjustmentIdempotencyKey()), any()))
+        .thenReturn(ParticipantClient.PaymentCallOutcome.completed("adj-120"));
+
+    Transfer partialResolved = orchestrator.resolve(tPartial, wPartial);
+    assertThat(partialResolved.getState()).isEqualTo(TransferState.COMPLETED);
+    verify(participantClient, times(1))
+        .applyLeg(eq("http://bank-a:9001"), eq(wPartial.getAdjustmentIdempotencyKey()), any());
+
+    // 2. Genuine 404 LEG_NOT_FOUND -> full $200 compensation credit
+    String tx404 = "tx-atm-338-404";
+    Transfer t404 = unknownAtmTransfer(tx404, PendingAction.QUERY_DISPENSE, "200.00");
+    AtmWithdrawalEntity w404 =
+        AtmWithdrawalEntity.initiate(tx404, "atm-01", new BigDecimal("200.00"), "USD", NOW);
+    when(participantClient.queryAtmDispenseStatus("http://atm-01:9005", tx404))
+        .thenReturn(Optional.empty());
+    when(participantClient.applyLeg(
+            eq("http://bank-a:9001"), eq(w404.getAdjustmentIdempotencyKey()), any()))
+        .thenReturn(ParticipantClient.PaymentCallOutcome.completed("adj-200"));
+
+    Transfer notFoundResolved = orchestrator.resolve(t404, w404);
+    assertThat(notFoundResolved.getState()).isEqualTo(TransferState.REJECTED);
+    verify(participantClient, times(1))
+        .applyLeg(eq("http://bank-a:9001"), eq(w404.getAdjustmentIdempotencyKey()), any());
+    verify(participantClient, never()).dispenseCash(any(), any(), any());
+  }
+
+  private static Transfer unknownAtmTransfer(
+      String txId, PendingAction pendingAction, String amount) {
+    return Transfer.reconstitute(
+        txId,
+        "sandbox",
+        "idem-" + txId,
+        TransferState.UNKNOWN,
+        "atm_dispense",
+        AccountRef.of("bank-a", "ACC-1"),
+        AccountRef.of("atm-01", "TERMINAL"),
+        Money.of(amount, "USD"),
+        "ATM-REF",
+        null,
+        null,
+        pendingAction,
+        false,
+        Provenance.SYNTHETIC,
+        List.of(),
+        NOW,
+        NOW,
+        1L);
   }
 }

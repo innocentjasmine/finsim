@@ -631,6 +631,101 @@ class ParticipantClientTest {
     mockServer.verify();
   }
 
+  @Test
+  @DisplayName(
+      "Issue #338: queryAtmDispenseStatus rejects empty 2xx, unrelated 404, malformed JSON, and mismatched identity/amounts")
+  void queryAtmDispenseStatusRejectsInconclusiveAndMismatchedReplies() {
+    String url = "http://localhost:9005/finsim/v1/atm/dispenses/tx-atm-338";
+
+    // Empty 200
+    mockServer.expect(requestTo(url)).andRespond(withSuccess("", MediaType.APPLICATION_JSON));
+    assertThatThrownBy(() -> client.queryAtmDispenseStatus("http://localhost:9005", "tx-atm-338"))
+        .isInstanceOf(ParticipantClient.IndeterminateAtmStatusException.class);
+    mockServer.verify();
+    mockServer.reset();
+
+    // 204 No Content
+    mockServer.expect(requestTo(url)).andRespond(withStatus(HttpStatus.NO_CONTENT));
+    assertThatThrownBy(() -> client.queryAtmDispenseStatus("http://localhost:9005", "tx-atm-338"))
+        .isInstanceOf(ParticipantClient.IndeterminateAtmStatusException.class);
+    mockServer.verify();
+    mockServer.reset();
+
+    // Malformed JSON
+    mockServer
+        .expect(requestTo(url))
+        .andRespond(withSuccess("{not-json", MediaType.APPLICATION_JSON));
+    assertThatThrownBy(() -> client.queryAtmDispenseStatus("http://localhost:9005", "tx-atm-338"))
+        .isInstanceOf(RestClientException.class);
+    mockServer.verify();
+    mockServer.reset();
+
+    // Unrelated 404 (not LEG_NOT_FOUND)
+    mockServer
+        .expect(requestTo(url))
+        .andRespond(
+            withStatus(HttpStatus.NOT_FOUND)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body("{\"code\":\"NOT_FOUND\",\"message\":\"route missing\"}"));
+    assertThatThrownBy(() -> client.queryAtmDispenseStatus("http://localhost:9005", "tx-atm-338"))
+        .isInstanceOf(ParticipantClient.IndeterminateAtmStatusException.class);
+    mockServer.verify();
+    mockServer.reset();
+
+    // Invalid payloads: wrong txId, missing terminalId, wrong provenance, bad amounts, UNKNOWN
+    for (String badJson :
+        List.of(
+            """
+            {"eventType":"DISPENSE_STATUS_CONFIRMED","terminalId":"atm-01","transactionId":"wrong-tx","currency":"USD","requestedAmount":"200.00","dispensedAmount":"200.00","unfulfilledAmount":"0.00","status":"DISPENSED","provenance":"SYNTHETIC"}""",
+            """
+            {"eventType":"DISPENSE_STATUS_CONFIRMED","terminalId":"","transactionId":"tx-atm-338","currency":"USD","requestedAmount":"200.00","dispensedAmount":"200.00","unfulfilledAmount":"0.00","status":"DISPENSED","provenance":"SYNTHETIC"}""",
+            """
+            {"eventType":"DISPENSE_STATUS_CONFIRMED","terminalId":"atm-01","transactionId":"tx-atm-338","currency":"USD","requestedAmount":"200.00","dispensedAmount":"200.00","unfulfilledAmount":"0.00","status":"DISPENSED","provenance":"LIVE"}""",
+            """
+            {"eventType":"DISPENSE_STATUS_CONFIRMED","terminalId":"atm-01","transactionId":"tx-atm-338","currency":"USD","requestedAmount":"200.00","dispensedAmount":"150.00","unfulfilledAmount":"100.00","status":"PARTIALLY_DISPENSED","provenance":"SYNTHETIC"}""",
+            """
+            {"eventType":"DISPENSE_STATUS_CONFIRMED","terminalId":"atm-01","transactionId":"tx-atm-338","currency":"USD","requestedAmount":"200.00","dispensedAmount":"0.00","unfulfilledAmount":"200.00","status":"UNKNOWN","provenance":"SYNTHETIC"}""")) {
+      mockServer
+          .expect(requestTo(url))
+          .andRespond(withSuccess(badJson, MediaType.APPLICATION_JSON));
+      assertThatThrownBy(() -> client.queryAtmDispenseStatus("http://localhost:9005", "tx-atm-338"))
+          .isInstanceOf(ParticipantClient.IndeterminateAtmStatusException.class);
+      mockServer.verify();
+      mockServer.reset();
+    }
+
+    // 503 Unavailable propagates
+    mockServer.expect(requestTo(url)).andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE));
+    assertThatThrownBy(() -> client.queryAtmDispenseStatus("http://localhost:9005", "tx-atm-338"))
+        .isInstanceOf(RestClientException.class);
+    mockServer.verify();
+    mockServer.reset();
+
+    // Contractual 404 LEG_NOT_FOUND returns Optional.empty()
+    mockServer
+        .expect(requestTo(url))
+        .andRespond(
+            withStatus(HttpStatus.NOT_FOUND)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body("{\"code\":\"LEG_NOT_FOUND\",\"message\":\"dispense not found\"}"));
+    assertThat(client.queryAtmDispenseStatus("http://localhost:9005", "tx-atm-338")).isEmpty();
+    mockServer.verify();
+    mockServer.reset();
+
+    // Valid 200 DISPENSED returns matching payload
+    mockServer
+        .expect(requestTo(url))
+        .andRespond(
+            withSuccess(
+                """
+                {"eventType":"DISPENSE_STATUS_CONFIRMED","terminalId":"atm-01","transactionId":"tx-atm-338","currency":"USD","requestedAmount":"200.00","dispensedAmount":"200.00","unfulfilledAmount":"0.00","status":"DISPENSED","provenance":"SYNTHETIC"}""",
+                MediaType.APPLICATION_JSON));
+    var valid = client.queryAtmDispenseStatus("http://localhost:9005", "tx-atm-338");
+    assertThat(valid).isPresent();
+    assertThat(valid.get().status()).isEqualTo("DISPENSED");
+    mockServer.verify();
+  }
+
   /**
    * Two real loopback HTTP servers: a redirector that answers every request with the configured 3xx
    * status pointing at a second server, and that second server which counts how often it is hit. If
