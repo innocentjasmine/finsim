@@ -129,6 +129,57 @@ def check_roadmap(page, origin):
         raise AssertionError(f"Roadmap table must scroll internally on mobile: {overflow}")
 
 
+def check_inside(locator, width, height, label, top=0):
+    box = locator.bounding_box()
+    if not box or box["x"] < 0 or box["y"] < top or box["x"] + box["width"] > width or box["y"] + box["height"] > height:
+        raise AssertionError(f"{label} outside viewport {width}x{height} (top {top}): {box}")
+
+
+def check_header_breakpoints(page, origin):
+    page.goto(origin + "/quickstart/")
+    desktop_nav = page.get_by_role("navigation", name="Primary navigation")
+    menu = page.get_by_role("button", name="Toggle navigation menu")
+    theme = page.get_by_role("button", name="Toggle color theme")
+    for width in (768, 1023, 1024):
+        page.set_viewport_size({"width": width, "height": 850})
+        check_width(page)
+        if width < 1024:
+            expect(desktop_nav).to_be_hidden()
+            expect(menu).to_be_visible()
+        else:
+            expect(desktop_nav).to_be_visible()
+            expect(menu).to_be_hidden()
+            github = desktop_nav.get_by_role("link", name="GitHub", exact=True)
+            check_inside(github, width, 850, "Desktop GitHub link")
+        check_inside(theme, width, 850, "Theme button")
+
+
+def check_header_menu(page, origin):
+    menu = page.get_by_role("button", name="Toggle navigation menu")
+    for width, height in ((390, 480), (844, 390), (667, 375)):
+        page.goto(origin + "/quickstart/")
+        page.set_viewport_size({"width": width, "height": height})
+        check_width(page)
+        menu.press("Enter")
+        expect(menu).to_have_attribute("aria-expanded", "true")
+        panel = page.locator("header").first.locator("xpath=following-sibling::div[1]")
+        expect(panel).to_be_visible()
+        scroll = panel.evaluate(
+            "el => ({overflowY: getComputedStyle(el).overflowY, "
+            "scrollable: el.scrollHeight > el.clientHeight})"
+        )
+        if scroll["overflowY"] not in ("auto", "scroll") or not scroll["scrollable"]:
+            raise AssertionError(f"Mobile menu must scroll internally at {width}x{height}: {scroll}")
+        panel_box = panel.bounding_box()
+        if not panel_box or panel_box["y"] + panel_box["height"] > height + 1:
+            raise AssertionError(f"Mobile menu extends past {height}px: {panel_box}")
+        last = panel.get_by_role("link", name="GitHub", exact=True)
+        last.evaluate("el => el.scrollIntoView({block: 'end', behavior: 'instant'})")
+        last.focus()
+        expect(last).to_be_focused()
+        check_inside(last, width, height, f"Last mobile menu link at {width}x{height}", top=68)
+
+
 def run(origin):
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
@@ -142,7 +193,9 @@ def run(origin):
                 check_recorder(page, origin, theme)
                 check_demo(page, origin)
                 check_roadmap(page, origin)
-                print(f"Passed {theme} recorder, clipboard and Demo navigation checks")
+                check_header_breakpoints(page, origin)
+                check_header_menu(page, origin)
+                print(f"Passed {theme} recorder, clipboard, Demo navigation and header checks")
             except Exception:
                 page.screenshot(path="docs-failure.png", full_page=True)
                 raise

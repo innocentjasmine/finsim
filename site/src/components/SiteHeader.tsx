@@ -57,7 +57,7 @@ export function SiteHeader() {
             <span>FinSim</span>
           </Link>
 
-          <nav aria-label="Primary navigation" className="hidden md:flex items-center gap-7">
+          <nav aria-label="Primary navigation" className="hidden lg:flex items-center gap-7">
             {NAV_ITEMS.map((item) => {
               const active =
                 normalizedPath === item.href ||
@@ -101,7 +101,7 @@ export function SiteHeader() {
               onClick={() => setMobileOpen((v) => !v)}
               aria-label="Toggle navigation menu"
               aria-expanded={mobileOpen}
-              className="md:hidden h-9 w-9 rounded-md border border-[var(--border-strong)] bg-[var(--surface-elevated)] text-[var(--ink)] inline-flex items-center justify-center hover:border-[var(--accent)] transition-colors duration-150"
+              className="lg:hidden h-9 w-9 rounded-md border border-[var(--border-strong)] bg-[var(--surface-elevated)] text-[var(--ink)] inline-flex items-center justify-center hover:border-[var(--accent)] transition-colors duration-150"
             >
               {mobileOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
             </button>
@@ -110,7 +110,7 @@ export function SiteHeader() {
       </header>
 
       {mobileOpen && (
-        <div className="fixed top-[68px] left-0 right-0 z-30 md:hidden bg-[var(--surface-elevated)] border-b border-[var(--border)] px-6 py-4 text-[var(--ink)]">
+        <div className="fixed top-[68px] left-0 right-0 z-30 lg:hidden max-h-[calc(100dvh-68px)] overflow-y-auto overscroll-contain bg-[var(--surface-elevated)] border-b border-[var(--border)] px-6 py-4 text-[var(--ink)]">
           <nav className="flex flex-col divide-y divide-[var(--border)]">
             {NAV_ITEMS.map((item) => (
               <Link
