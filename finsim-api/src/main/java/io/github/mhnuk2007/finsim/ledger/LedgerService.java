@@ -325,6 +325,39 @@ public class LedgerService {
     return toAccountView(saved);
   }
 
+  /**
+   * Verifies that an account with an active authorization hold has enough available balance ({@code
+   * settled - reserved >= amount}) to cover a customer debit before external dispatch. Accounts
+   * without active holds, unseeded accounts, and system/clearing accounts are left untouched.
+   */
+  @Transactional
+  public void assertHoldSafeForDebit(String simulationRunId, AccountRef account, Money amount) {
+    Objects.requireNonNull(account, "account must not be null");
+    Objects.requireNonNull(amount, "amount must not be null");
+    if (isSystemAccount(account) || amount.amount().signum() <= 0) {
+      return;
+    }
+    String runId = normalizeRunId(simulationRunId);
+    Optional<AccountEntity> opt =
+        accountRepository.findForUpdate(
+            runId, account.institutionId(), account.accountReference(), amount.currency());
+    if (opt.isEmpty()) {
+      return;
+    }
+    AccountEntity entity = opt.get();
+    BigDecimal requested = LedgerInvariants.normalize(amount.amount());
+    if (entity.getReservedBalance().signum() > 0
+        && entity.availableBalance().compareTo(requested) < 0) {
+      throw new InsufficientAvailableBalanceException(
+          account, amount.currency(), entity.availableBalance(), requested);
+    }
+  }
+
+  private static boolean isSystemAccount(AccountRef account) {
+    return FIXTURE_EQUITY_INSTITUTION.equals(account.institutionId())
+        || CLEARING_INSTITUTION.equals(account.institutionId());
+  }
+
   /** Releases reserved funds back into available balance without changing settled balance. */
   @Transactional
   public AccountBalanceView releaseHold(String simulationRunId, AccountRef account, Money amount) {
@@ -674,6 +707,21 @@ public class LedgerService {
               posting.account().accountReference(),
               posting.money().currency());
       AccountEntity accountEntity = lockedAccounts.get(key);
+      if (posting.direction() == PostingDirection.DEBIT
+          && domainEntry.entryType() != JournalEntryType.HOLD_CAPTURE
+          && !isSystemAccount(posting.account())
+          && accountEntity.getReservedBalance().signum() > 0) {
+        BigDecimal postDebitAvailable =
+            LedgerInvariants.normalize(
+                accountEntity.availableBalance().subtract(posting.money().amount()));
+        if (postDebitAvailable.signum() < 0) {
+          throw new InsufficientAvailableBalanceException(
+              posting.account(),
+              posting.money().currency(),
+              accountEntity.availableBalance(),
+              posting.money().amount());
+        }
+      }
       accountEntity.applyPosting(posting.direction(), posting.money().amount(), now);
       accountsById.put(accountEntity.getId(), accountEntity);
       postingEntities.add(
