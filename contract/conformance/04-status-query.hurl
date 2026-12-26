@@ -55,6 +55,9 @@ Content-Type: application/json
   "provenance": "SYNTHETIC"
 }
 HTTP 422
+[Asserts]
+jsonpath "$.code" == "AM04"
+jsonpath "$.message" matches /\S/
 
 GET {{base}}/finsim/v1/payments/{{run}}-04b?leg=DEBIT
 HTTP 200

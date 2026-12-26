@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import io.github.mhnuk2007.finsim.core.AtmDispenseStatus;
 import io.github.mhnuk2007.finsim.core.DispenseConservation;
 import io.github.mhnuk2007.finsim.core.IpAddressSupport;
+import io.github.mhnuk2007.finsim.core.PaymentLegEvidence;
 import java.io.IOException;
 import java.net.HttpURLConnection;
 import java.net.InetAddress;
@@ -137,7 +138,8 @@ public class ParticipantClient {
       String status,
       String reasonCode,
       String participantReference,
-      String provenance) {}
+      String provenance)
+      implements PaymentLegEvidence {}
 
   public record ParticipantErrorPayload(String code, String message) {}
 
@@ -312,30 +314,9 @@ public class ParticipantClient {
 
   private static void validateLeg(
       LegResponsePayload response, String transactionId, String direction) {
-    if (response == null || response.status() == null || response.status().isBlank()) {
-      throw new IndeterminateLegException("Participant returned an empty leg or missing status");
-    }
-    if (!transactionId.equals(response.transactionId())) {
-      throw new IndeterminateLegException("Participant leg transactionId mismatch");
-    }
-    if (!direction.equals(response.direction())) {
-      throw new IndeterminateLegException("Participant leg direction mismatch");
-    }
-    if (!"SYNTHETIC".equals(response.provenance())) {
-      throw new IndeterminateLegException("Participant leg requires SYNTHETIC provenance");
-    }
-    switch (response.status()) {
-      case "COMPLETED", "ACCEPTED" -> {}
-      case "REJECTED" -> {
-        if (response.reasonCode() == null || response.reasonCode().isBlank()) {
-          throw new IndeterminateLegException("Rejected participant leg missing reasonCode");
-        }
-      }
-      case "PENDING" ->
-          throw new IndeterminateLegException("Participant returned asynchronous status: PENDING");
-      default ->
-          throw new IndeterminateLegException(
-              "Unrecognized participant leg status: " + response.status());
+    var error = PaymentLegEvidence.validationError(response, transactionId, direction);
+    if (error.isPresent()) {
+      throw new IndeterminateLegException(error.get());
     }
   }
 
