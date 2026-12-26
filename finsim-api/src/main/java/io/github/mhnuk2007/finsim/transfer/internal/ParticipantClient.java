@@ -379,12 +379,26 @@ public class ParticipantClient {
     }
   }
 
-  /** Queries an ATM participant for authoritative physical dispense status during resolution. */
+  /** A reply that cannot establish the physical dispense outcome of an ATM withdrawal. */
+  static final class IndeterminateAtmStatusException extends RestClientException {
+    IndeterminateAtmStatusException(String reason) {
+      super(reason);
+    }
+  }
+
+  /**
+   * Queries an ATM participant for authoritative physical dispense status during resolution.
+   *
+   * <p>Returns a validated status payload or, only for a contractual {@code 404 LEG_NOT_FOUND}, an
+   * empty result. Empty 2xx bodies, malformed payloads, unrelated 404s, mismatched identity or
+   * provenance, contradictory amounts, and transport/5xx errors propagate so the withdrawal remains
+   * {@code UNKNOWN / QUERY_DISPENSE} without issuing premature compensation.
+   */
   public Optional<AtmDispenseResponsePayload> queryAtmDispenseStatus(
       String baseUrl, String transactionId) {
     String url = normalizeUrl(baseUrl) + "/finsim/v1/atm/dispenses/" + transactionId;
+    validateTargetSafety(url);
     try {
-      validateTargetSafety(url);
       AtmDispenseResponsePayload response =
           restClient
               .get()
@@ -392,12 +406,52 @@ public class ParticipantClient {
               .retrieve()
               .onStatus(HttpStatusCode::is3xxRedirection, ParticipantClient::rejectRedirect)
               .body(AtmDispenseResponsePayload.class);
-      return Optional.ofNullable(response);
+      validateAtmStatus(response, transactionId);
+      return Optional.of(response);
     } catch (RestClientResponseException ex) {
-      if (ex.getStatusCode().value() == 404) {
+      if (ex.getStatusCode().value() != 404) {
+        throw ex;
+      }
+      ParticipantErrorPayload error = paymentError(ex);
+      if (error != null && "LEG_NOT_FOUND".equals(error.code())) {
         return Optional.empty();
       }
-      throw ex;
+      throw new IndeterminateAtmStatusException(
+          "ATM participant 404 without a valid LEG_NOT_FOUND error");
+    }
+  }
+
+  private static void validateAtmStatus(AtmDispenseResponsePayload response, String transactionId) {
+    if (response == null || response.status() == null || response.status().isBlank()) {
+      throw new IndeterminateAtmStatusException(
+          "ATM participant returned an empty or missing dispense status");
+    }
+    if (!transactionId.equals(response.transactionId())) {
+      throw new IndeterminateAtmStatusException("ATM dispense status transactionId mismatch");
+    }
+    if (response.terminalId() == null || response.terminalId().isBlank()) {
+      throw new IndeterminateAtmStatusException("ATM dispense status missing terminalId");
+    }
+    if (!"SYNTHETIC".equals(response.provenance())) {
+      throw new IndeterminateAtmStatusException(
+          "ATM dispense status requires SYNTHETIC provenance");
+    }
+    AtmDispenseStatus parsedStatus;
+    try {
+      parsedStatus = AtmDispenseStatus.valueOf(response.status().trim().toUpperCase(Locale.ROOT));
+    } catch (IllegalArgumentException ex) {
+      throw new IndeterminateAtmStatusException(
+          "Unrecognized ATM dispense status: " + response.status());
+    }
+    try {
+      DispenseConservation.parse(
+          response.requestedAmount(),
+          response.dispensedAmount(),
+          response.unfulfilledAmount(),
+          response.currency(),
+          parsedStatus);
+    } catch (IllegalArgumentException ex) {
+      throw new IndeterminateAtmStatusException("Invalid ATM dispense amounts: " + ex.getMessage());
     }
   }
 
