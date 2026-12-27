@@ -70,7 +70,7 @@ public class TransferPersistenceHelper {
     }
 
     if (transfer.settlesAuthorizationHold()) {
-      // Capture and its reversal can persist several transitions inside one settlement transaction.
+      // Flush each piece of capture evidence before the authorization owner checks its version.
       transferRepository.saveAndFlush(entity);
     } else {
       transferRepository.save(entity);

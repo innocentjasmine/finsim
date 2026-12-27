@@ -16,9 +16,17 @@ A void at this point releases 60 and preserves the settled 40. If the original c
 
 ## Capture and recovery
 
-FinSim commits the capture attempt and stable transfer identity before sending legs. A per-attempt lock serializes execution with transfer resolution. A completed capture commits the transfer, a balanced `HOLD_CAPTURE` journal entry, the outcome, and the authorization update in one transaction. Pending or rejected payment legs emit no ordinary transfer journal entries. Participant recovery still reverses a confirmed debit when the destination rejects its credit.
+FinSim commits a `PENDING` attempt and stable transfer ID before sending legs. Settlement proceeds in three steps.
 
-For an `UNKNOWN` capture, use `POST /api/v1/transfers/{transactionId}/resolve`. While it is unsettled, the hold remains reserved and competing captures and voids receive `409 RECONCILIATION_REQUIRED`. Once the result is definitive, FinSim settles a confirmed capture and expires any due remainder. Participant leg keys stay stable when FinSim retries after a local failure.
+1. A short transaction claims the attempt with a fresh owner UUID and the current simulation boot ID. Same-process retries and resolvers wait for the worker outside the pool, then reread the result. Only a successful database claim permits participant work.
+2. The worker persists transfer evidence in short transactions and calls participants outside them. The hold stays reserved. Competing captures and voids receive `409 RECONCILIATION_REQUIRED`. The virtual clock can mark expiry due during a call.
+3. A final transaction locks and rechecks the authorization, verifies the run and transfer version under lock, and conditionally updates the attempt for the expected outcome, owner and boot. For a completed payment it posts one balanced `HOLD_CAPTURE` journal entry and updates the reservation. The outcome, any due expiry of the remainder and the first replay response commit together. A failed check rolls back the transaction.
+
+For an `UNKNOWN` capture, use `POST /api/v1/transfers/{transactionId}/resolve`. The original capture key keeps returning the recorded response even after resolution. Use GET for the latest authorization. An interrupted `IN_PROGRESS` transfer goes through `UNKNOWN` and participant status checks with the original leg identities. A terminal transfer can be visible before finalization. If that transaction failed, a retry or resolution can finish the hold from persisted evidence without sending the legs again. A confirmed debit with a rejected credit still requires reversal.
+
+On failure a worker can release only its own claim. No elapsed timeout or virtual clock advance can displace a slow worker. Recovery follows the single-deployment assumption in [ADR 0005](../adr/0005-simulation-snapshot-reset-restore.md). If the process exited or could not release its claim, stop the previous process before restarting. Resolve by the original transfer ID on the new boot. The new worker can reclaim the abandoned attempt in its original run.
+
+See the [four-connection capture experiment](capture-pool.md) for measurements and reproduction steps.
 
 ## Virtual time and simulation runs
 

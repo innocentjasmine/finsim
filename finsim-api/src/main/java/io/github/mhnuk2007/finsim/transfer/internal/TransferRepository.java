@@ -48,6 +48,16 @@ public interface TransferRepository extends JpaRepository<TransferEntity, String
       nativeQuery = true)
   long countUnresolvedByRunId(@Param("runId") String runId);
 
+  @Query(
+      value =
+          """
+          SELECT version FROM transfers
+          WHERE simulation_run_id = :run AND id = :id AND settles_authorization_hold
+          FOR UPDATE
+          """,
+      nativeQuery = true)
+  Optional<Long> lockCaptureVersion(@Param("run") String run, @Param("id") String id);
+
   @Modifying(clearAutomatically = true, flushAutomatically = true)
   @Transactional
   @Query(
