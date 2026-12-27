@@ -12,6 +12,53 @@ FinSim is pre-alpha. Use synthetic participants and a private sandbox for write 
 
 The sender is `bank-a:ACC-1` and the recipient is `bank-b:ACC-2`. These are participant balances. The platform ledger has its own opening balances. Check the recipient immediately before and after resolution. A lost credit reply means the credit was already applied. A sum across both accounts alone cannot distinguish successful settlement from a refund.
 
+## Reconcile participant balances with the platform
+
+At the start of a run, record the bank balance and the platform's settled balance separately for each account and currency. For one completed payment with no other activity, [reconcile the movements](https://github.com/mhnuk2007/finsim/issues/348) using this equation.
+
+```text
+bank_now - bank_open = platform_now - platform_open = signed settled amount
+```
+
+For a USD 100 transfer the sender must move by −100 and the recipient by +100. Replaying the same request and key adds zero. Use exact decimals. During an unresolved payment, inspect the leg evidence before comparing final balances.
+
+Each pair below is **bank-a ACC-1 / bank-b ACC-2** in USD. The test runs two processes of the same sample for each row. Java uses its default and `bank-b` profiles.
+
+| Balance source | Fresh | After $100 and replay | Immediately after platform reset | After another $100 and replay |
+| --- | --- | --- | --- | --- |
+| Platform ledger | 1,000 / 250 | 900 / 350 | 1,000 / 250 | 900 / 350 |
+| Java | 1,000 / 100 | 900 / 200 | 900 / 200 | 800 / 300 |
+| Python | 500 / 100 | 400 / 200 | 400 / 200 | 300 / 300 |
+| Node.js | 1,000 / 250 | 900 / 350 | 900 / 350 | 800 / 450 |
+| Go | 500 / 100 | 400 / 200 | 400 / 200 | 300 / 300 |
+
+For example, Java bank-b and the platform both gained $100 even though their settled balances differ by $150. A platform reset creates a new run and seeds the ledger again. It leaves the running banks and their idempotency records intact. **Record a new opening pair before the next payment.** For Java bank-b the next credit gives `300 − 200 = 350 − 250 = 100`. Restarting an external bank would erase evidence of the carry-over.
+
+### Reproduce the comparison
+
+From the repository root, use Bash 4+, JDK 21, Docker for Testcontainers, Node.js 22, Python 3.11+ and Go 1.22+. Leave loopback ports 19001 and 19002 free.
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python3 -m pip install -r samples/bank-python/requirements-runtime.txt
+npm --prefix samples/bank-node ci
+bash scripts/reconcile-sample-banks.sh
+```
+
+The [integration test](../finsim-api/src/test/java/io/github/mhnuk2007/finsim/SampleBankReconciliationTests.java) uses the platform transfer service, a disposable PostgreSQL database and real HTTP payment legs. It reads the ledger by run ID and audits both runs. Java exposes `/sample/accounts` as a demo helper. The other three samples expose it only in the loopback test fixtures. Balance reads are outside the four required participant operations.
+
+To inspect a private Java Compose stack manually, read `/sample/accounts` on ports 9001 and 9002 and run the following query against its PostgreSQL database at each checkpoint. Keep the run ID with the readings. Direct sample payments and conformance checks can change the bank balances independently.
+
+```sql
+SELECT a.simulation_run_id, a.institution_id, a.account_reference, a.settled_balance
+FROM accounts a
+JOIN simulation_state s ON s.active_run_id = a.simulation_run_id
+WHERE a.currency = 'USD'
+  AND (a.institution_id, a.account_reference) IN (('bank-a', 'ACC-1'), ('bank-b', 'ACC-2'))
+ORDER BY a.institution_id;
+```
+
 ## What to check in the Cockpit
 
 - **Recovery.** The [four $100 timeout cases](quickstart.md#recovery-cases) use the standard Demo form. The table above uses the $50 credit preset. After a confirmed debit, check the destination before sending any further payment.

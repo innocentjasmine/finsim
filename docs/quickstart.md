@@ -211,6 +211,8 @@ curl http://localhost:9002/sample/accounts
 curl http://localhost:9005/sample/cassettes
 ```
 
+Before sending a payment, record each starting balance. The platform and the sample banks can start with different amounts. See [how to reconcile all four samples across a platform reset](known-limitations.md#reconcile-participant-balances-with-the-platform).
+
 You can even test a direct idempotent payment leg against Bank A:
 
 ```bash
