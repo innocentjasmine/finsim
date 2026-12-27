@@ -83,6 +83,10 @@ npm --prefix web ci
 npm --prefix web run test -- src/mocks/demoEngine.test.ts src/features/workbench/demoLostDebitFlow.test.tsx
 ```
 
+### Local payment load tests
+
+Run `bash scripts/payment-load.sh smoke` for the opt-in transfer, recovery and capture checks. See the [local payment load guide](docs/architecture/payment-load.md) for PostgreSQL 17 prerequisites, baseline results and the full measurement profile.
+
 ### Documentation and website changes
 
 For an endpoint change, update the [OpenAPI contract](contract/finsim-v1.openapi.yaml) and [API catalogue](docs/api-catalogue.md) together. Mark proposed routes separately. For a new feature, identify which of HTTP, CLI, Cockpit Live and Demo actually support it in the [roadmap](site/src/app/roadmap/page.tsx). Keep Demo, sample bank and offline opening balances distinct in the [quickstart](docs/quickstart.md).

@@ -28,3 +28,14 @@ dependencies {
     testImplementation(libs.archunit.junit5)
     testImplementation(libs.jqwik)
 }
+
+// Invoked only by scripts/payment-load.sh with its own disposable PostgreSQL cluster.
+tasks.register<JavaExec>("paymentLoad") {
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("io.github.mhnuk2007.finsim.load.PaymentLoad")
+    // Isolate Spring, Flyway and participant configuration from the caller.
+    setEnvironment(environment.filterKeys { it.startsWith("LOAD_") || it == "PATH" })
+    minHeapSize = "512m"
+    maxHeapSize = "512m"
+    jvmArgs("-XX:TieredStopAtLevel=1", "-XX:ActiveProcessorCount=4", "-XX:+UseG1GC")
+}
