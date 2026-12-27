@@ -64,6 +64,14 @@ A failing check stops the script with a non-zero exit code and a message saying 
 
 ### Payment recovery tests
 
+For idempotency changes, run the [replay property](finsim-api/src/test/java/io/github/mhnuk2007/finsim/TransferReplayPropertyTest.java) and the HTTP workflow tests with JDK 21 and Docker.
+
+```bash
+./gradlew :finsim-api:test --tests '*TransferReplayPropertyTest' --tests '*TransferWorkflowTests'
+```
+
+Each jqwik example starts a fresh simulation run and submits a payment through `TransferService`. Equivalent amount strings must replay the original ID. Changed payloads must conflict. After each attempt, the test checks both settled balances, the outbound legs and the persisted settlement postings. To reproduce a failure, copy the reported seed into `@Property(seed = "...")` locally and rerun the test.
+
 The [shared ADR 0001 fixture](contract/fixtures/adr0001-unknown-recovery-cases.json) covers a lost request and a lost reply on each leg. For recovery changes, compare the initial `UNKNOWN` state, ordered status queries, pending action, terminal state, per-leg effects and individual balances after replay. Use the [expected results](docs/quickstart.md#recovery-cases) when checking the Workbench.
 
 Run from the repository root with JDK 21, Docker for the Spring Boot integration tests and Node.js 22. On Windows use `.\gradlew.bat` in place of `./gradlew`.
