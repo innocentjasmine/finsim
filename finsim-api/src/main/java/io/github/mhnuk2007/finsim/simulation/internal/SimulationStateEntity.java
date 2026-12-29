@@ -24,6 +24,9 @@ public class SimulationStateEntity {
   @Column(name = "active_run_id", nullable = false, length = 64)
   private String activeRunId;
 
+  @Column(name = "source_run_id", length = 64)
+  private String sourceRunId;
+
   @Enumerated(EnumType.STRING)
   @Column(name = "lifecycle_status", nullable = false, length = 32)
   private SimulationLifecycleState lifecycleStatus;
@@ -48,11 +51,23 @@ public class SimulationStateEntity {
     this.updatedAt = Objects.requireNonNull(updatedAt, "updatedAt");
   }
 
+  public void beginActivation(String sourceRunId, String targetRunId, Instant now) {
+    this.sourceRunId = Objects.requireNonNull(sourceRunId, "sourceRunId");
+    this.activeRunId = Objects.requireNonNull(targetRunId, "targetRunId");
+    this.lifecycleStatus = SimulationLifecycleState.RESTORE_PENDING;
+    this.updatedAt = now;
+  }
+
+  public String getSourceRunId() {
+    return sourceRunId;
+  }
+
   public void update(
       String activeRunId,
       SimulationLifecycleState lifecycleStatus,
       String bootId,
       Instant updatedAt) {
+    this.sourceRunId = null;
     this.activeRunId = Objects.requireNonNull(activeRunId, "activeRunId");
     this.lifecycleStatus = Objects.requireNonNull(lifecycleStatus, "lifecycleStatus");
     this.bootId = Objects.requireNonNull(bootId, "bootId");

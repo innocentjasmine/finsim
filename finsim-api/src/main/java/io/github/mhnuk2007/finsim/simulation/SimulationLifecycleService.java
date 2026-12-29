@@ -24,8 +24,8 @@ import io.github.mhnuk2007.finsim.sim.DeterministicRandom;
 import io.github.mhnuk2007.finsim.sim.FaultEvaluator;
 import io.github.mhnuk2007.finsim.sim.FaultEvaluatorSnapshotParticipant;
 import io.github.mhnuk2007.finsim.sim.SimulationCoordinator;
+import io.github.mhnuk2007.finsim.sim.SimulationCoordinator.PersistenceStep;
 import io.github.mhnuk2007.finsim.sim.SimulationCoordinator.TransitionResult;
-import io.github.mhnuk2007.finsim.sim.SimulationLifecycleExceptions.SimulationRestoreFailedException;
 import io.github.mhnuk2007.finsim.sim.SimulationLifecycleExceptions.SnapshotIncompatibleException;
 import io.github.mhnuk2007.finsim.sim.SimulationLifecycleExceptions.SnapshotIntegrityException;
 import io.github.mhnuk2007.finsim.sim.SimulationLifecycleExceptions.SnapshotNotFoundException;
@@ -61,10 +61,13 @@ import java.util.Optional;
 import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -160,7 +163,10 @@ public class SimulationLifecycleService {
    */
   public String initializeOnStartup() {
     Instant baselineTime = properties.effectiveBaseline();
-    String bootId = coordinator.status().bootId();
+    String bootId = coordinator.bootId();
+    // A prior boot's singleton is diagnostic only. Do not admit work during startup.
+    coordinator.initializeState(
+        coordinator.status().activeRunId(), SimulationLifecycleState.RESTORE_PENDING);
     try {
       String freshRunId =
           transactionTemplate.execute(
@@ -171,9 +177,12 @@ public class SimulationLifecycleService {
                 if (prior.isPresent()) {
                   SimulationStateEntity existing = prior.get();
                   if (existing.getLifecycleStatus() != SimulationLifecycleState.ACTIVE) {
+                    stateRepository.archiveInterruptedRun();
                     log.warn(
-                        "Recovering stale simulation state status={} runId={} bootId={} on startup; starting fresh baseline run.",
+                        "Recovering stale simulation state status={} sourceRunId={} targetRunId={}"
+                            + " bootId={} on startup; starting fresh baseline run.",
                         existing.getLifecycleStatus(),
+                        existing.getSourceRunId(),
                         existing.getActiveRunId(),
                         existing.getBootId());
                   } else {
@@ -198,6 +207,8 @@ public class SimulationLifecycleService {
       coordinator.initializeState(freshRunId, SimulationLifecycleState.ACTIVE);
       return freshRunId;
     } catch (RuntimeException ex) {
+      coordinator.initializeState(
+          coordinator.status().activeRunId(), SimulationLifecycleState.FAILED_RESTORE);
       log.error("Baseline simulation startup initialization failed; failing fast.", ex);
       throw ex;
     }
@@ -381,71 +392,125 @@ public class SimulationLifecycleService {
             participantEntries);
 
     String targetRunId = nextRunId();
-    try {
-      TransitionResult result =
-          coordinator.restore(
-              reconstructed,
-              targetRunId,
-              runId ->
-                  transactionTemplate.executeWithoutResult(
-                      txStatus -> {
-                        advisoryLock.acquireInTransaction();
-                        faultService.replaceRules(payload.faultRules());
-                        restoreLedgerBalances(
-                            runId, entity.getVirtualTimestamp(), payload.accounts());
-                        for (SimulationSnapshotExtension extension : extensions) {
-                          extension.restoreRows(runId, extensionStates.get(extension.id()).state());
-                        }
-                        upsertState(runId, SimulationLifecycleState.ACTIVE, activeBootId);
-                      }),
-              runId -> {
-                for (SimulationSnapshotExtension extension : extensions) {
-                  extension.activateRestored(runId, extensionStates.get(extension.id()).state());
-                }
-              });
-      return new SimulationTransitionResponse(
-          result.simulationRunId(),
-          trimmedId,
-          result.lifecycleState(),
-          virtualClock.now(),
-          result.durationMs());
-    } catch (SimulationRestoreFailedException ex) {
-      markDbStateFailedRestore(ex);
-      throw ex;
-    }
+    TransitionResult result =
+        coordinator.restore(
+            reconstructed,
+            targetRunId,
+            activation(
+                runId -> {
+                  faultService.replaceRules(payload.faultRules());
+                  restoreLedgerBalances(runId, entity.getVirtualTimestamp(), payload.accounts());
+                  for (SimulationSnapshotExtension extension : extensions) {
+                    extension.restoreRows(runId, extensionStates.get(extension.id()).state());
+                  }
+                }),
+            runId -> {
+              for (SimulationSnapshotExtension extension : extensions) {
+                extension.activateRestored(runId, extensionStates.get(extension.id()).state());
+              }
+            });
+    return new SimulationTransitionResponse(
+        result.simulationRunId(),
+        trimmedId,
+        result.lifecycleState(),
+        virtualClock.now(),
+        result.durationMs());
   }
 
-  /**
-   * Resets mutable simulation state to configured baseline into a fresh {@code simulationRunId}.
-   */
+  /** Resets mutable simulation state to configured baseline into a fresh simulation run. */
   public SimulationTransitionResponse resetToBaseline() {
     controlGuard.requireControlEnabled("POST /api/v1/simulations/reset");
     Instant baselineTime = properties.effectiveBaseline();
-    String targetRunId = nextRunId();
-    String bootId = coordinator.status().bootId();
-    SimulationResetContext context = new SimulationResetContext(targetRunId, baselineTime);
+    SimulationResetContext context = new SimulationResetContext(nextRunId(), baselineTime);
+    TransitionResult result =
+        coordinator.reset(
+            context,
+            activation(
+                runId -> {
+                  faultService.replaceRules(List.of());
+                  postConfiguredBaselineBalances(runId, baselineTime);
+                }));
+    return new SimulationTransitionResponse(
+        result.simulationRunId(),
+        null,
+        result.lifecycleState(),
+        virtualClock.now(),
+        result.durationMs());
+  }
 
-    try {
-      TransitionResult result =
-          coordinator.reset(
-              context,
-              runId ->
-                  transactionTemplate.executeWithoutResult(
-                      txStatus -> {
-                        advisoryLock.acquireInTransaction();
-                        faultService.replaceRules(List.of());
-                        postConfiguredBaselineBalances(runId, baselineTime);
-                        upsertState(runId, SimulationLifecycleState.ACTIVE, bootId);
-                      }));
-      return new SimulationTransitionResponse(
-          result.simulationRunId(),
-          null,
-          result.lifecycleState(),
-          virtualClock.now(),
-          result.durationMs());
-    } catch (SimulationRestoreFailedException ex) {
-      markDbStateFailedRestore(ex);
-      throw ex;
+  /** Both transactions run under the same drain, with no connection held during activation. */
+  private PersistenceStep activation(Consumer<String> persistRows) {
+    if (TransactionSynchronizationManager.isActualTransactionActive()) {
+      throw new IllegalStateException(
+          "Simulation activation requires its own transaction boundaries");
+    }
+    return new Activation(persistRows);
+  }
+
+  private final class Activation implements PersistenceStep, TransactionSynchronization {
+    private final String bootId = coordinator.bootId();
+    private final Consumer<String> persistRows;
+    private boolean mayHaveCommitted;
+
+    Activation(Consumer<String> persistRows) {
+      this.persistRows = persistRows;
+    }
+
+    @Override
+    public void afterCompletion(int status) {
+      mayHaveCommitted = status != STATUS_ROLLED_BACK;
+    }
+
+    @Override
+    public boolean mayHaveCommitted() {
+      return mayHaveCommitted;
+    }
+
+    @Override
+    public void execute(String targetRunId) {
+      // Resolve the live source only after the coordinator has drained work.
+      String source = coordinator.status().activeRunId();
+      transactionTemplate.executeWithoutResult(
+          status -> {
+            advisoryLock.acquireInTransaction();
+            TransactionSynchronizationManager.registerSynchronization(this);
+            SimulationStateEntity state =
+                stateRepository.findById(SimulationStateEntity.SINGLETON_ID).orElseThrow();
+            boolean recovering = state.getLifecycleStatus() != SimulationLifecycleState.ACTIVE;
+            if (!bootId.equals(state.getBootId())
+                || !source.equals(recovering ? state.getSourceRunId() : state.getActiveRunId())) {
+              throw new IllegalStateException("Simulation lifecycle source has been superseded");
+            }
+            if (recovering) {
+              stateRepository.archiveInterruptedRun();
+            }
+            persistRows.accept(targetRunId);
+            state.beginActivation(source, targetRunId, Instant.now(wallClock));
+          });
+    }
+
+    @Override
+    public void finish(String targetRunId, SimulationLifecycleState outcome) {
+      try {
+        transactionTemplate.executeWithoutResult(
+            status -> {
+              advisoryLock.acquireInTransaction();
+              if (stateRepository.finishPending(
+                      bootId, targetRunId, outcome.name(), Instant.now(wallClock))
+                  != 1) {
+                throw new IllegalStateException(
+                    "Pending simulation target has been superseded: " + targetRunId);
+              }
+            });
+      } catch (RuntimeException failure) {
+        log.error(
+            "Cannot persist {} for simulation target {} in boot {}",
+            outcome,
+            targetRunId,
+            bootId,
+            failure);
+        throw failure;
+      }
     }
   }
 
@@ -578,21 +643,6 @@ public class SimulationLifecycleService {
                 })
             .orElseGet(() -> new SimulationStateEntity(runId, lifecycleStatus, bootId, now));
     stateRepository.save(state);
-  }
-
-  private void markDbStateFailedRestore(SimulationRestoreFailedException cause) {
-    try {
-      transactionTemplate.executeWithoutResult(
-          status -> {
-            advisoryLock.acquireInTransaction();
-            String runId = coordinator.status().activeRunId();
-            String bootId = coordinator.status().bootId();
-            upsertState(runId, SimulationLifecycleState.FAILED_RESTORE, bootId);
-          });
-    } catch (RuntimeException dbEx) {
-      log.error("Failed to persist FAILED_RESTORE status in simulation_state.", dbEx);
-      cause.addSuppressed(dbEx);
-    }
   }
 
   private <T> T extractParticipantState(

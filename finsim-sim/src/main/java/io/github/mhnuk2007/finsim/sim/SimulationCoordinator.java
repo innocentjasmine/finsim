@@ -50,6 +50,14 @@ public final class SimulationCoordinator {
   @FunctionalInterface
   public interface PersistenceStep {
     void execute(String targetRunId);
+
+    /** A lost commit acknowledgement must not be handled as a proven rollback. */
+    default boolean mayHaveCommitted() {
+      return false;
+    }
+
+    /** Publish the outcome of a committed step before releasing the exclusive drain. */
+    default void finish(String targetRunId, SimulationLifecycleState outcome) {}
   }
 
   /** Diagnostic result of a completed reset or restore transition. */
@@ -314,6 +322,7 @@ public final class SimulationCoordinator {
       }
 
       afterParticipantCommit.execute(targetRunId);
+      dbStep.finish(targetRunId, SimulationLifecycleState.ACTIVE);
       finalState = SimulationLifecycleState.ACTIVE;
       finalRunId = targetRunId;
       long durationMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedNs);
@@ -321,15 +330,12 @@ public final class SimulationCoordinator {
     } catch (RuntimeException | Error ex) {
       if (!dbCommitted) {
         abortPreparedQuietly(prepared);
-        finalState = previousState;
-        throw ex;
+        if (!dbStep.mayHaveCommitted()) {
+          throw ex;
+        }
       }
       finalState = SimulationLifecycleState.FAILED_RESTORE;
-      if (ex instanceof SimulationRestoreFailedException srf) {
-        throw srf;
-      }
-      throw new SimulationRestoreFailedException(
-          "Post-commit participant activation failed; simulation entered FAILED_RESTORE.", ex);
+      throw activationFailure(dbStep, targetRunId, ex);
     } finally {
       exitExclusiveDrain(finalState, finalRunId);
     }
@@ -365,6 +371,7 @@ public final class SimulationCoordinator {
         entry.participant().commit(entry.prepared());
       }
 
+      dbStep.finish(context.targetRunId(), SimulationLifecycleState.ACTIVE);
       finalState = SimulationLifecycleState.ACTIVE;
       finalRunId = context.targetRunId();
       long durationMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedNs);
@@ -372,18 +379,30 @@ public final class SimulationCoordinator {
     } catch (RuntimeException | Error ex) {
       if (!dbCommitted) {
         abortPreparedQuietly(prepared);
-        finalState = previousState;
-        throw ex;
+        if (!dbStep.mayHaveCommitted()) {
+          throw ex;
+        }
       }
       finalState = SimulationLifecycleState.FAILED_RESTORE;
-      if (ex instanceof SimulationRestoreFailedException srf) {
-        throw srf;
-      }
-      throw new SimulationRestoreFailedException(
-          "Post-commit baseline reset failed; simulation entered FAILED_RESTORE.", ex);
+      throw activationFailure(dbStep, context.targetRunId(), ex);
     } finally {
       exitExclusiveDrain(finalState, finalRunId);
     }
+  }
+
+  private static SimulationRestoreFailedException activationFailure(
+      PersistenceStep dbStep, String targetRunId, Throwable cause) {
+    SimulationRestoreFailedException failure =
+        cause instanceof SimulationRestoreFailedException existing
+            ? existing
+            : new SimulationRestoreFailedException(
+                "Post-commit activation failed; simulation entered FAILED_RESTORE.", cause);
+    try {
+      dbStep.finish(targetRunId, SimulationLifecycleState.FAILED_RESTORE);
+    } catch (RuntimeException markerFailure) {
+      failure.addSuppressed(markerFailure);
+    }
+    return failure;
   }
 
   /** Aligns coordinator run pointer/state during startup initialization (no drain required). */

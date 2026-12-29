@@ -10,6 +10,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.when;
 
 import com.jayway.jsonpath.JsonPath;
+import io.github.mhnuk2007.finsim.authorization.AuthorizationSnapshotParticipant;
 import io.github.mhnuk2007.finsim.core.AccountRef;
 import io.github.mhnuk2007.finsim.core.Money;
 import io.github.mhnuk2007.finsim.core.Transfer;
@@ -22,6 +23,7 @@ import io.github.mhnuk2007.finsim.registry.Registry;
 import io.github.mhnuk2007.finsim.sim.FaultBehavior;
 import io.github.mhnuk2007.finsim.sim.FaultDecision;
 import io.github.mhnuk2007.finsim.sim.FaultType;
+import io.github.mhnuk2007.finsim.sim.SimulationLifecycleExceptions.SimulationBusyException;
 import io.github.mhnuk2007.finsim.sim.SimulationLifecycleExceptions.SimulationRestoreFailedException;
 import io.github.mhnuk2007.finsim.sim.SimulationLifecycleExceptions.SnapshotIncompatibleException;
 import io.github.mhnuk2007.finsim.sim.SimulationLifecycleExceptions.SnapshotIntegrityException;
@@ -58,6 +60,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -67,6 +70,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.stubbing.Answer;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -74,6 +78,8 @@ import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Import(TestcontainersConfiguration.class)
@@ -92,6 +98,7 @@ class SimulationLifecyclePersistenceIntegrationTests {
   @Autowired JdbcTemplate jdbcTemplate;
 
   @MockitoBean ParticipantClient participantClient;
+  @MockitoSpyBean AuthorizationSnapshotParticipant authorizationParticipant;
   @MockitoSpyBean VirtualClockSnapshotParticipant clockParticipant;
   @MockitoSpyBean SimulationAdvisoryLock advisoryLock;
 
@@ -536,5 +543,231 @@ class SimulationLifecyclePersistenceIntegrationTests {
     assertThat(dbState.get("active_run_id")).isEqualTo(freshRunId);
     assertThat(dbState.get("lifecycle_status")).isEqualTo("ACTIVE");
     assertThat(ledgerService.auditRunBalances(freshRunId).balancedAcrossAllAccounts()).isTrue();
+  }
+
+  @Test
+  void restoreStaysPendingThroughExtensionActivation() throws Exception {
+    var snapshot = lifecycleService.captureSnapshot("activation-boundary", null);
+    lifecycleService.resetToBaseline(); // The live source need not be the snapshot's origin.
+    assertPendingUntilActivation(
+        () -> lifecycleService.restoreSnapshot(snapshot.snapshotId()), true);
+  }
+
+  @Test
+  void resetStaysPendingThroughParticipantCommit() throws Exception {
+    assertPendingUntilActivation(lifecycleService::resetToBaseline, false);
+  }
+
+  private void assertPendingUntilActivation(
+      Callable<SimulationTransitionResponse> transition, boolean restore) throws Exception {
+    String source = lifecycleService.status().activeRunId();
+    CountDownLatch paused = new CountDownLatch(1);
+    CountDownLatch resume = new CountDownLatch(1);
+    Answer<Object> stop =
+        invocation -> {
+          paused.countDown();
+          assertThat(resume.await(10, TimeUnit.SECONDS)).isTrue();
+          return invocation.callRealMethod();
+        };
+    if (restore) {
+      doAnswer(stop).when(authorizationParticipant).activateRestored(anyString(), any());
+    } else {
+      doAnswer(stop).when(clockParticipant).commit(any());
+    }
+    try (var pool = Executors.newSingleThreadExecutor()) {
+      var result = pool.submit(transition);
+      String target;
+      try {
+        assertThat(paused.await(10, TimeUnit.SECONDS)).isTrue();
+        // The worker's transaction has ended. Read its commit from a separate connection.
+        target = assertState("RESTORE_PENDING");
+        assertThat(target).isNotEqualTo(source);
+        assertThat(lifecycleService.status().activeRunId()).isEqualTo(source);
+        assertThat(lifecycleService.status().draining()).isTrue();
+        assertThatThrownBy(() -> clockService.advance(new AdvanceClockRequest("PT1H", null)))
+            .isInstanceOf(SimulationBusyException.class);
+      } finally {
+        resume.countDown();
+      }
+      assertThat(result.get(10, TimeUnit.SECONDS).simulationRunId()).isEqualTo(target);
+      assertThat(assertState("ACTIVE")).isEqualTo(target);
+      assertThat(lifecycleService.status().activeRunId()).isEqualTo(target);
+    }
+  }
+
+  private String assertState(String expected) {
+    var row = jdbcTemplate.queryForMap("SELECT * FROM simulation_state WHERE id = 1");
+    assertThat(row.get("lifecycle_status")).isEqualTo(expected);
+    return (String) row.get("active_run_id");
+  }
+
+  @Test
+  void delayedFailureMarkerCannotRaceRecoveryReset() throws Exception {
+    String source = lifecycleService.status().activeRunId();
+    var snapshot = lifecycleService.captureSnapshot("delayed-marker", null);
+    doThrow(new IllegalStateException("activation failed"))
+        .when(authorizationParticipant)
+        .activateRestored(anyString(), any());
+    CountDownLatch marking = new CountDownLatch(1);
+    CountDownLatch resume = new CountDownLatch(1);
+    // Pause A before acquiring the marker transaction's advisory lock. Only the drain excludes B.
+    doCallRealMethod()
+        .doAnswer(
+            inv -> {
+              marking.countDown();
+              assertThat(resume.await(10, TimeUnit.SECONDS)).isTrue();
+              return inv.callRealMethod();
+            })
+        .doCallRealMethod()
+        .when(advisoryLock)
+        .acquireInTransaction();
+
+    String target;
+    try (var pool = Executors.newSingleThreadExecutor()) {
+      var a = pool.submit(() -> lifecycleService.restoreSnapshot(snapshot.snapshotId()));
+      try {
+        assertThat(marking.await(10, TimeUnit.SECONDS)).isTrue();
+        target = assertState("RESTORE_PENDING");
+        assertThatThrownBy(lifecycleService::resetToBaseline)
+            .isInstanceOf(SimulationBusyException.class);
+      } finally {
+        resume.countDown();
+      }
+      assertThatThrownBy(() -> a.get(10, TimeUnit.SECONDS))
+          .hasCauseInstanceOf(SimulationRestoreFailedException.class);
+    }
+    assertThat(assertState("FAILED_RESTORE")).isEqualTo(target).isNotEqualTo(source);
+
+    // An aborted recovery cannot discard A's evidence or release the mutation gate.
+    doThrow(new IllegalStateException("abort reset")).when(advisoryLock).acquireInTransaction();
+    assertThatThrownBy(lifecycleService::resetToBaseline).hasMessage("abort reset");
+    assertThat(assertState("FAILED_RESTORE")).isEqualTo(target);
+    assertMutationsBlocked();
+    doCallRealMethod().when(advisoryLock).acquireInTransaction();
+    var recovered = lifecycleService.resetToBaseline();
+    assertThat(assertState("ACTIVE")).isEqualTo(recovered.simulationRunId()).isNotEqualTo(target);
+    assertArchived(target, source, "FAILED_RESTORE");
+  }
+
+  @Test
+  void failedMarkerLeavesPendingEvidenceAcrossStartup() {
+    String source = lifecycleService.status().activeRunId();
+    doThrow(new IllegalStateException("reset commit failed")).when(clockParticipant).commit(any());
+    doCallRealMethod()
+        .doThrow(new IllegalStateException("marker failed"))
+        .doCallRealMethod()
+        .when(advisoryLock)
+        .acquireInTransaction();
+
+    assertThatThrownBy(lifecycleService::resetToBaseline)
+        .isInstanceOf(SimulationRestoreFailedException.class)
+        .hasRootCauseMessage("reset commit failed")
+        .satisfies(
+            error ->
+                assertThat(error.getSuppressed())
+                    .extracting(Throwable::getMessage)
+                    .containsExactly("marker failed"));
+    String target = assertState("RESTORE_PENDING");
+    assertThat(target).isNotEqualTo(source);
+    assertMutationsBlocked();
+
+    doThrow(new IllegalStateException("baseline unavailable"))
+        .doCallRealMethod()
+        .when(advisoryLock)
+        .acquireInTransaction();
+    assertThatThrownBy(lifecycleService::initializeOnStartup).hasMessage("baseline unavailable");
+    assertThat(assertState("RESTORE_PENDING")).isEqualTo(target);
+    assertMutationsBlocked();
+    String fresh = lifecycleService.initializeOnStartup();
+    assertThat(assertState("ACTIVE")).isEqualTo(fresh).isNotIn(source, target);
+    assertArchived(target, source, "RESTORE_PENDING");
+  }
+
+  @Test
+  void failedActivePublicationDoesNotOpenTheGate() {
+    String source = lifecycleService.status().activeRunId();
+    doCallRealMethod()
+        .doThrow(new IllegalStateException("publication failed"))
+        .doCallRealMethod()
+        .when(advisoryLock)
+        .acquireInTransaction();
+    assertThatThrownBy(lifecycleService::resetToBaseline)
+        .isInstanceOf(SimulationRestoreFailedException.class)
+        .hasRootCauseMessage("publication failed");
+    String target = assertState("FAILED_RESTORE");
+    assertThat(target).isNotEqualTo(source);
+    assertMutationsBlocked();
+    lifecycleService.initializeOnStartup();
+    assertArchived(target, source, "FAILED_RESTORE");
+  }
+
+  private void assertMutationsBlocked() {
+    assertThat(lifecycleService.status().lifecycleStatus())
+        .isEqualTo(SimulationLifecycleState.FAILED_RESTORE);
+    assertThatThrownBy(() -> clockService.advance(new AdvanceClockRequest("PT1H", null)))
+        .isInstanceOf(SimulationRestoreFailedException.class);
+    assertThatThrownBy(
+            () ->
+                transferService.executeTransfer(
+                    "sandbox", "blocked-activation", transferRequest("1.00", "blocked")))
+        .isInstanceOf(SimulationRestoreFailedException.class);
+  }
+
+  private void assertArchived(String target, String source, String status) {
+    assertThat(
+            jdbcTemplate.queryForMap(
+                "SELECT * FROM simulation_interrupted_runs WHERE target_run_id = ?", target))
+        .containsEntry("source_run_id", source)
+        .containsEntry("lifecycle_status", status)
+        .containsEntry("boot_id", lifecycleService.status().bootId());
+  }
+
+  @Test
+  void pendingTransactionRollbackLeavesSourceActive() {
+    String source = lifecycleService.status().activeRunId();
+    interceptPendingTransaction(
+        new TransactionSynchronization() {
+          @Override
+          public void beforeCommit(boolean readOnly) {
+            throw new IllegalStateException("rollback before commit");
+          }
+        });
+    assertThatThrownBy(lifecycleService::resetToBaseline).hasMessage("rollback before commit");
+    assertThat(assertState("ACTIVE")).isEqualTo(source);
+    assertThat(lifecycleService.status().activeRunId()).isEqualTo(source);
+    assertThat(lifecycleService.status().lifecycleStatus())
+        .isEqualTo(SimulationLifecycleState.ACTIVE);
+  }
+
+  @Test
+  void exceptionAfterPendingCommitCannotReopenSource() {
+    String source = lifecycleService.status().activeRunId();
+    interceptPendingTransaction(
+        new TransactionSynchronization() {
+          @Override
+          public void afterCommit() {
+            throw new IllegalStateException("interrupted after pending commit");
+          }
+        });
+    assertThatThrownBy(lifecycleService::resetToBaseline)
+        .isInstanceOf(SimulationRestoreFailedException.class)
+        .hasRootCauseMessage("interrupted after pending commit");
+    String target = assertState("FAILED_RESTORE");
+    assertThat(target).isNotEqualTo(source);
+    assertMutationsBlocked();
+    lifecycleService.resetToBaseline();
+    assertArchived(target, source, "FAILED_RESTORE");
+  }
+
+  private void interceptPendingTransaction(TransactionSynchronization synchronization) {
+    doAnswer(
+            inv -> {
+              inv.callRealMethod();
+              TransactionSynchronizationManager.registerSynchronization(synchronization);
+              return null;
+            })
+        .doCallRealMethod()
+        .when(advisoryLock)
+        .acquireInTransaction();
   }
 }
