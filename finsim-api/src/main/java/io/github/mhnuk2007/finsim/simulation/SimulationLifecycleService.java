@@ -1,6 +1,9 @@
 package io.github.mhnuk2007.finsim.simulation;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.StreamReadFeature;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.MapperFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -78,7 +81,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class SimulationLifecycleService {
 
   private static final Logger log = LoggerFactory.getLogger(SimulationLifecycleService.class);
-  private static final int PAYLOAD_SCHEMA_VERSION = 1;
+  private static final int LEGACY_PAYLOAD_SCHEMA_VERSION = 1;
+  private static final int PAYLOAD_SCHEMA_VERSION = 2;
   private static final int MAX_SNAPSHOT_NAME_LENGTH = 128;
 
   record AccountSnapshotEntry(
@@ -88,7 +92,51 @@ public class SimulationLifecycleService {
       BigDecimal settledBalance,
       BigDecimal reservedBalance) {}
 
-  record PrngSnapshotEntry(long seed, long drawIndex) {}
+  record PrngSnapshotEntry(long seed, long drawIndex, Integer version, Long cursor) {
+    PrngSnapshotEntry(DeterministicRandom.State state) {
+      this(state.seed(), state.drawIndex(), state.version(), state.cursor());
+    }
+
+    // Only an untagged pair is legacy. Explicit nulls, partial entries and extra fields
+    // must never fall back to the double-only interpretation.
+    @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+    static PrngSnapshotEntry parse(JsonNode node) {
+      long seed = integer(node, "seed");
+      long index = integer(node, "drawIndex");
+      if (node.size() == 2) {
+        return new PrngSnapshotEntry(seed, index, null, null);
+      }
+      if (node.size() != 4) {
+        throw new IllegalArgumentException("Invalid PRNG snapshot fields");
+      }
+      return new PrngSnapshotEntry(
+          seed, index, Math.toIntExact(integer(node, "version")), integer(node, "cursor"));
+    }
+
+    private static long integer(JsonNode node, String field) {
+      JsonNode value = node.path(field);
+      if (!value.isIntegralNumber() || !value.canConvertToLong()) {
+        throw new IllegalArgumentException("Invalid PRNG snapshot field: " + field);
+      }
+      return value.longValue();
+    }
+
+    DeterministicRandom.State toState(int schemaVersion) {
+      if ((schemaVersion == LEGACY_PAYLOAD_SCHEMA_VERSION) != (version == null)) {
+        throw new SnapshotIntegrityException("PRNG entry does not match snapshot schema.");
+      }
+      if (version != null && version != DeterministicRandom.STATE_VERSION) {
+        throw new SnapshotIncompatibleException("Unsupported PRNG state version: " + version);
+      }
+      try {
+        return version == null
+            ? new DeterministicRandom.State(seed, drawIndex)
+            : new DeterministicRandom.State(seed, drawIndex, version, cursor);
+      } catch (IllegalArgumentException ex) {
+        throw new SnapshotIntegrityException("Invalid PRNG snapshot state.", ex);
+      }
+    }
+  }
 
   record ExtensionState(int version, JsonNode state) {}
 
@@ -150,6 +198,10 @@ public class SimulationLifecycleService {
     this.objectMapper =
         JsonMapper.builder()
             .findAndAddModules()
+            .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+            .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+            .disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT)
+            .disable(MapperFeature.ALLOW_COERCION_OF_SCALARS)
             .configure(MapperFeature.SORT_PROPERTIES_ALPHABETICALLY, true)
             .configure(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS, true)
             .configure(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS, false)
@@ -267,9 +319,7 @@ public class SimulationLifecycleService {
                     Map<String, PrngSnapshotEntry> sortedPrngs = new TreeMap<>();
                     for (Map.Entry<String, DeterministicRandom.State> e :
                         faultPrngState.prngStates().entrySet()) {
-                      sortedPrngs.put(
-                          e.getKey(),
-                          new PrngSnapshotEntry(e.getValue().seed(), e.getValue().drawIndex()));
+                      sortedPrngs.put(e.getKey(), new PrngSnapshotEntry(e.getValue()));
                     }
 
                     SimulationSnapshotPayload payload =
@@ -347,13 +397,20 @@ public class SimulationLifecycleService {
               .formatted(trimmedId, activeBootId));
     }
 
+    if (payload.schemaVersion() != PAYLOAD_SCHEMA_VERSION
+        && payload.schemaVersion() != LEGACY_PAYLOAD_SCHEMA_VERSION) {
+      throw new SnapshotIncompatibleException(
+          "Unsupported snapshot schema: " + payload.schemaVersion());
+    }
+    if (payload.faultPrngStates() == null) {
+      throw new SnapshotIntegrityException("Missing fault PRNG states.");
+    }
     Map<String, DeterministicRandom.State> prngMap = new LinkedHashMap<>();
-    if (payload.faultPrngStates() != null) {
-      for (Map.Entry<String, PrngSnapshotEntry> entry : payload.faultPrngStates().entrySet()) {
-        prngMap.put(
-            entry.getKey(),
-            new DeterministicRandom.State(entry.getValue().seed(), entry.getValue().drawIndex()));
+    for (Map.Entry<String, PrngSnapshotEntry> entry : payload.faultPrngStates().entrySet()) {
+      if (entry.getKey().isBlank() || entry.getValue() == null) {
+        throw new SnapshotIntegrityException("Invalid fault PRNG entry.");
       }
+      prngMap.put(entry.getKey(), entry.getValue().toState(payload.schemaVersion()));
     }
 
     Map<String, ParticipantStateEntry> participantEntries = new LinkedHashMap<>();
@@ -666,7 +723,12 @@ public class SimulationLifecycleService {
 
   private SimulationSnapshotPayload deserializePayload(String snapshotId, String json) {
     try {
-      return objectMapper.readValue(json, SimulationSnapshotPayload.class);
+      SimulationSnapshotPayload payload =
+          objectMapper.readValue(json, SimulationSnapshotPayload.class);
+      if (payload == null) {
+        throw new SnapshotIntegrityException("Missing snapshot payload.");
+      }
+      return payload;
     } catch (JsonProcessingException ex) {
       throw new SnapshotIntegrityException(
           "Snapshot '%s' payload could not be parsed.".formatted(snapshotId), ex);

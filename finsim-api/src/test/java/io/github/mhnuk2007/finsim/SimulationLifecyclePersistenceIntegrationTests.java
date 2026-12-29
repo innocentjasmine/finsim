@@ -20,8 +20,10 @@ import io.github.mhnuk2007.finsim.faults.FaultService;
 import io.github.mhnuk2007.finsim.ledger.LedgerDtos.AccountBalanceView;
 import io.github.mhnuk2007.finsim.ledger.LedgerService;
 import io.github.mhnuk2007.finsim.registry.Registry;
+import io.github.mhnuk2007.finsim.sim.DeterministicRandom;
 import io.github.mhnuk2007.finsim.sim.FaultBehavior;
 import io.github.mhnuk2007.finsim.sim.FaultDecision;
+import io.github.mhnuk2007.finsim.sim.FaultEvaluator;
 import io.github.mhnuk2007.finsim.sim.FaultType;
 import io.github.mhnuk2007.finsim.sim.SimulationLifecycleExceptions.SimulationBusyException;
 import io.github.mhnuk2007.finsim.sim.SimulationLifecycleExceptions.SimulationRestoreFailedException;
@@ -308,6 +310,125 @@ class SimulationLifecyclePersistenceIntegrationTests {
     assertThat(registry.network("sandbox").id()).isEqualTo("sandbox");
     assertThat(registry.institution("bank-a").id()).isEqualTo("bank-a");
     assertThat(registry.institution("bank-b").id()).isEqualTo("bank-b");
+  }
+
+  @Test
+  void apiRoundTripPreservesExactMixedPrngCursor() throws Exception {
+    DeterministicRandom source = new DeterministicRandom(42L);
+    source.nextDouble();
+    source.nextInt(10);
+    FaultEvaluator evaluator = faultService.evaluator();
+    // The evaluator currently calls nextDouble only. Seed the participant with a mixed history.
+    evaluator.restoreState(
+        new FaultEvaluator.SnapshotState(Map.of("mixed", source.snapshotState())));
+    String path = "/api/v1/simulations/snapshots";
+    HttpResponse<String> capture = postJson(path, null, "{\"name\":\"mixed\"}");
+    assertThat(capture.statusCode()).isEqualTo(201);
+    String id = JsonPath.read(capture.body(), "$.snapshotId");
+    String json = snapshotJson(id);
+    assertThat(JsonPath.<Integer>read(json, "$.schemaVersion")).isEqualTo(2);
+    assertThat(JsonPath.<Integer>read(json, "$.faultPrngStates.mixed.version")).isEqualTo(2);
+    assertThat(JsonPath.<Number>read(json, "$.faultPrngStates.mixed.cursor").longValue())
+        .isEqualTo(source.snapshotState().cursor());
+
+    evaluator.resetAll();
+    HttpResponse<String> restore = postJson(path + "/" + id + "/restore", null, "");
+    assertThat(restore.statusCode()).isEqualTo(200);
+    DeterministicRandom.State restored = evaluator.snapshotState().prngStates().get("mixed");
+    assertThat(restored).isEqualTo(source.snapshotState());
+    DeterministicRandom replay = DeterministicRandom.fromState(restored);
+    for (int i = 0; i < 1024; i++) {
+      assertThat(replay.nextInt(1_073_741_825)).isEqualTo(source.nextInt(1_073_741_825));
+      assertThat(replay.nextDouble()).isEqualTo(source.nextDouble());
+    }
+  }
+
+  @Test
+  void legacyPayloadResumesAfterDoubleDrawsAndRecapturesAsExactState() throws Exception {
+    String id = lifecycleService.captureSnapshot("legacy", null).snapshotId();
+    String legacy =
+        snapshotJson(id)
+            .replace("\"schemaVersion\":2", "\"schemaVersion\":1")
+            .replace(
+                "\"faultPrngStates\":{}",
+                "\"faultPrngStates\":{\"rule\":{\"seed\":42,\"drawIndex\":1}}");
+    replacePayload(id, legacy);
+    lifecycleService.restoreSnapshot(id);
+    DeterministicRandom.State state =
+        faultService.evaluator().snapshotState().prngStates().get("rule");
+    assertThat(DeterministicRandom.fromState(state).nextDouble()).isEqualTo(0.6832234717598454);
+    String upgraded = snapshotJson(lifecycleService.captureSnapshot("upgraded", null).snapshotId());
+    assertThat(JsonPath.<Integer>read(upgraded, "$.schemaVersion")).isEqualTo(2);
+    assertThat(JsonPath.<Number>read(upgraded, "$.faultPrngStates.rule.cursor").longValue())
+        .isEqualTo(state.cursor());
+  }
+
+  @Test
+  void invalidPrngPayloadsFailBeforeChangingLiveState() throws Exception {
+    String id = lifecycleService.captureSnapshot("invalid-prng", null).snapshotId();
+    String json = snapshotJson(id);
+    clockService.advance(new AdvanceClockRequest("PT5M", null));
+    FaultEvaluator evaluator = faultService.evaluator();
+    evaluator.restoreState(
+        new FaultEvaluator.SnapshotState(Map.of("live", new DeterministicRandom.State(99L, 5))));
+    FaultEvaluator.SnapshotState before = evaluator.snapshotState();
+    SimulationStatusResponse status = lifecycleService.status();
+    String pair = "\"seed\":42,\"drawIndex\":1";
+    String exact = "{" + pair + ",\"version\":2,\"cursor\":123}";
+    String template =
+        json.replace("\"faultPrngStates\":{}", "\"faultPrngStates\":{\"rule\":ENTRY}");
+    String v2 = template.replace("ENTRY", exact);
+    String legacy = template.replace("\"schemaVersion\":2", "\"schemaVersion\":1");
+    for (String incompatible :
+        List.of(
+            json.replace("\"schemaVersion\":2", "\"schemaVersion\":3"),
+            template.replace("ENTRY", exact.replace("\"version\":2", "\"version\":3")))) {
+      replacePayload(id, incompatible);
+      assertThatThrownBy(() -> lifecycleService.restoreSnapshot(id))
+          .isInstanceOf(SnapshotIncompatibleException.class);
+    }
+    for (String invalid :
+        List.of(
+            json.replace("\"faultPrngStates\":{}", "\"faultPrngStates\":null"),
+            legacy.replace("ENTRY", exact),
+            legacy.replace("ENTRY", "{" + pair + ",\"version\":null,\"cursor\":null}"),
+            template.replace("ENTRY", "null"),
+            template.replace("ENTRY", "{" + pair + "}"),
+            template.replace("ENTRY", "{\"version\":2,\"cursor\":0}"),
+            v2.replace("\"version\":2,", ""),
+            v2.replace("\"version\":2", "\"version\":null"),
+            v2.replace("\"version\":2", "\"version\":2,\"version\":2"),
+            v2.replace("\"drawIndex\":1", "\"drawIndex\":-1"),
+            v2.replace(",\"cursor\":123", ""),
+            v2.replace("\"cursor\":123", "\"cursor\":123,\"extra\":0"),
+            v2.replace("\"cursor\":123", "\"cursor\":281474976710656"),
+            v2.replace("\"cursor\":123", "\"cursor\":1.5"),
+            v2.replace("\"cursor\":123", "\"cursor\":\"123\""))) {
+      replacePayload(id, invalid);
+      assertThatThrownBy(() -> lifecycleService.restoreSnapshot(id))
+          .as("Invalid payload %s", invalid)
+          .isInstanceOf(SnapshotIntegrityException.class);
+    }
+    assertThat(lifecycleService.status()).isEqualTo(status);
+    assertThat(evaluator.snapshotState()).isEqualTo(before);
+  }
+
+  private String snapshotJson(String id) {
+    return jdbcTemplate.queryForObject(
+        "SELECT payload_json FROM simulation_snapshots WHERE snapshot_id = ?", String.class, id);
+  }
+
+  private void replacePayload(String id, String json) throws Exception {
+    String checksum =
+        HexFormat.of()
+            .formatHex(
+                MessageDigest.getInstance("SHA-256").digest(json.getBytes(StandardCharsets.UTF_8)));
+    jdbcTemplate.update(
+        "UPDATE simulation_snapshots SET payload_json = ?, checksum_sha256 = ? WHERE snapshot_id ="
+            + " ?",
+        json,
+        checksum,
+        id);
   }
 
   @Test

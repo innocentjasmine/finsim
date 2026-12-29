@@ -244,11 +244,15 @@ Persisted named simulation snapshots carrying source lineage, boot affinity, ser
 | `source_run_id` | `VARCHAR(64)` | `NOT NULL` | `simulation_run_id` active when captured |
 | `boot_id` | `VARCHAR(64)` | `NOT NULL` | Boot identifier validated against in-memory `VirtualClock` compatibility |
 | `virtual_timestamp` | `TIMESTAMPTZ` | `NOT NULL` | Virtual clock instant at capture time |
-| `payload_json` | `TEXT` | `NOT NULL` | Deterministic JSON payload covering clock metadata, accounts/holds, active `fault_rules`, and `(seed, drawIndex)` fault PRNG states |
+| `payload_json` | `TEXT` | `NOT NULL` | Deterministic JSON payload covering clock metadata, accounts/holds, active `fault_rules`, and versioned per-rule PRNG cursors |
 | `checksum_sha256` | `VARCHAR(64)` | `NOT NULL` | Constant-time verified SHA-256 hex digest of `payload_json` |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT CURRENT_TIMESTAMP` | Creation timestamp |
 
 *Index*: `idx_simulation_snapshots_created_at` on `created_at DESC`.
+
+The snapshot writer stores `schemaVersion: 2`. Each value in `faultPrngStates` has exactly four integer fields. `version: 2` identifies the Java generator format, `seed` is the original signed 64-bit seed, `drawIndex` counts successful public draws (a nonnegative signed 64-bit value), and `cursor` is the unsigned 48-bit state before the next generator step.
+
+The reader also accepts schema 1 with exactly `{seed, drawIndex}` per rule, interpreted as double-only history. Both schemas require the map, which may be empty. Restore rejects unsupported versions, missing or mixed fields, duplicates and invalid values before changing the run. The checksum, current boot and in-memory clock image are still required. No table migration or rewrite of stored snapshots is needed. See [simulation lifecycle](architecture/simulation-lifecycle.md#fault-generator-replay).
 
 #### `simulation_interrupted_runs` (`V16__interrupted_simulation_runs.sql`)
 Archives the superseded `RESTORE_PENDING` or `FAILED_RESTORE` row from `simulation_state` inside the same transaction that startup initialization or a recovery reset replaces it, so abandoned activations remain distinguishable from successful runs.

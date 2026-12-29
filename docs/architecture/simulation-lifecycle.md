@@ -17,9 +17,17 @@ FinSim isolates mutable simulation runs without restarting JVMs or PostgreSQL co
 
 ## 2. Known Boundaries & Failure Recovery (`FAILED_RESTORE`)
 
-- **Boot-scoped virtual clock callbacks (`422 SNAPSHOT_INCOMPATIBLE`):** Because scheduled `VirtualClock` callbacks are in-memory `Runnable`s, full `VirtualClockSnapshot` objects are retained in memory keyed by `snapshotId` for the current JVM `bootId`, while `simulation_snapshots.payload_json` persists SHA-256 checksummed JSON metadata, ledger balances/holds, active `fault_rules`, and per-rule `(seed, drawIndex)` PRNG cursors. Restoring a snapshot captured in an earlier JVM boot is rejected cleanly with `422 SNAPSHOT_INCOMPATIBLE`.
+- **Boot-scoped virtual clock callbacks (`422 SNAPSHOT_INCOMPATIBLE`):** Because scheduled `VirtualClock` callbacks are in-memory `Runnable`s, full `VirtualClockSnapshot` objects are retained in memory keyed by `snapshotId` for the current JVM `bootId`, while `simulation_snapshots.payload_json` persists SHA-256 checksummed JSON metadata, ledger balances/holds, active `fault_rules`, and versioned per-rule PRNG cursors. Restoring a snapshot captured in an earlier JVM boot is rejected cleanly with `422 SNAPSHOT_INCOMPATIBLE`.
 - **External institution state:** FinSim never mutates external participant banks or ATMs directly (`samples/bank-*`, `samples/atm-java`). External sample containers preserve their own in-memory balances/cassettes unless restarted independently.
 - **Recovering from `FAILED_RESTORE`:** Read-only endpoints (`GET /api/v1/simulations/status`, `GET /api/v1/clock`, `GET /api/v1/transfers/*`) remain available for diagnostics while mutating endpoints return `500 SIMULATION_RESTORE_FAILED`. Run `POST /api/v1/simulations/reset` to clear ephemeral state and start a fresh `ACTIVE` baseline run.
+
+### Fault generator replay
+
+The Java engine preserves `java.util.Random` sequences for the same seed and ordered calls, including integer bounds. A double takes two generator steps. A bounded integer can take one or more because rejected samples consume steps too. [Snapshot schema 2](../database.md#simulation_snapshots) stores the exact cursor, so restoring each rule takes constant time regardless of the number of previous draws.
+
+Schema 1 only recorded the seed and count. The evaluator used doubles, so the reader advances the generator by that many double draws using repeated squaring in logarithmic time. A legacy pair cannot reconstruct a mixed history. A subsequent capture writes schema 2. For seed `42`, the next double after `nextInt(10)` is `0.05466526274716077`. After one double it is `0.6832234717598454`.
+
+Reproducibility is per engine. Browser Demo Mode uses an independent 32-bit generator. Compare intended financial effects across Java and Demo Mode, without requiring equal random samples.
 
 ## 3. Verified Latency Benchmark (`SimulationBenchmarkIntegrationTests`)
 
