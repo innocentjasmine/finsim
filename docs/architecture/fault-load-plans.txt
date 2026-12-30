@@ -1,0 +1,212 @@
+Fixture[size=0, history=EMPTY] activeFilter=false
+Sort  (cost=0.01..0.02 rows=1 width=690) (actual time=0.010..0.011 rows=0 loops=1)
+  Sort Key: registration_order, id
+  Sort Method: quicksort  Memory: 25kB
+  ->  Seq Scan on fault_rules  (cost=0.00..0.00 rows=1 width=690) (actual time=0.004..0.005 rows=0 loops=1)
+        Filter: (upper((target_institution)::text) = 'BANK-0'::text)
+Planning:
+  Buffers: shared hit=10 read=1
+Planning Time: 0.133 ms
+Execution Time: 0.078 ms
+Fixture[size=0, history=EMPTY] activeFilter=true
+Sort  (cost=0.01..0.02 rows=1 width=690) (actual time=0.008..0.008 rows=0 loops=1)
+  Sort Key: registration_order, id
+  Sort Method: quicksort  Memory: 25kB
+  ->  Seq Scan on fault_rules  (cost=0.00..0.00 rows=1 width=690) (actual time=0.003..0.003 rows=0 loops=1)
+        Filter: (((remaining_count IS NULL) OR (remaining_count > 0)) AND (upper((target_institution)::text) = 'BANK-0'::text))
+Planning:
+  Buffers: shared hit=1
+Planning Time: 0.063 ms
+Execution Time: 0.020 ms
+Fixture[size=10, history=ACTIVE] activeFilter=false
+Sort  (cost=1.61..1.61 rows=1 width=99) (actual time=0.020..0.021 rows=10 loops=1)
+  Sort Key: registration_order, id
+  Sort Method: quicksort  Memory: 26kB
+  Buffers: shared hit=1
+  ->  Seq Scan on fault_rules  (cost=0.00..1.60 rows=1 width=99) (actual time=0.006..0.013 rows=10 loops=1)
+        Filter: (upper((target_institution)::text) = 'BANK-0'::text)
+        Rows Removed by Filter: 30
+        Buffers: shared hit=1
+Planning:
+  Buffers: shared hit=50
+Planning Time: 0.187 ms
+Execution Time: 0.031 ms
+Fixture[size=10, history=ACTIVE] activeFilter=true
+Sort  (cost=1.71..1.72 rows=1 width=99) (actual time=0.024..0.025 rows=10 loops=1)
+  Sort Key: registration_order, id
+  Sort Method: quicksort  Memory: 26kB
+  Buffers: shared hit=1
+  ->  Seq Scan on fault_rules  (cost=0.00..1.70 rows=1 width=99) (actual time=0.006..0.017 rows=10 loops=1)
+        Filter: (((remaining_count IS NULL) OR (remaining_count > 0)) AND (upper((target_institution)::text) = 'BANK-0'::text))
+        Rows Removed by Filter: 30
+        Buffers: shared hit=1
+Planning Time: 0.050 ms
+Execution Time: 0.036 ms
+Fixture[size=10, history=MIXED] activeFilter=false
+Sort  (cost=1.61..1.61 rows=1 width=99) (actual time=0.022..0.023 rows=10 loops=1)
+  Sort Key: registration_order, id
+  Sort Method: quicksort  Memory: 26kB
+  Buffers: shared hit=1
+  ->  Seq Scan on fault_rules  (cost=0.00..1.60 rows=1 width=99) (actual time=0.006..0.013 rows=10 loops=1)
+        Filter: (upper((target_institution)::text) = 'BANK-0'::text)
+        Rows Removed by Filter: 30
+        Buffers: shared hit=1
+Planning:
+  Buffers: shared hit=74
+Planning Time: 0.355 ms
+Execution Time: 0.034 ms
+Fixture[size=10, history=MIXED] activeFilter=true
+Sort  (cost=1.71..1.72 rows=1 width=99) (actual time=0.014..0.015 rows=1 loops=1)
+  Sort Key: registration_order, id
+  Sort Method: quicksort  Memory: 25kB
+  Buffers: shared hit=1
+  ->  Seq Scan on fault_rules  (cost=0.00..1.70 rows=1 width=99) (actual time=0.007..0.011 rows=1 loops=1)
+        Filter: (((remaining_count IS NULL) OR (remaining_count > 0)) AND (upper((target_institution)::text) = 'BANK-0'::text))
+        Rows Removed by Filter: 39
+        Buffers: shared hit=1
+Planning Time: 0.054 ms
+Execution Time: 0.026 ms
+Fixture[size=10, history=DEPLETED] activeFilter=false
+Sort  (cost=1.61..1.61 rows=1 width=99) (actual time=0.027..0.028 rows=10 loops=1)
+  Sort Key: registration_order, id
+  Sort Method: quicksort  Memory: 26kB
+  Buffers: shared hit=1
+  ->  Seq Scan on fault_rules  (cost=0.00..1.60 rows=1 width=99) (actual time=0.011..0.018 rows=10 loops=1)
+        Filter: (upper((target_institution)::text) = 'BANK-0'::text)
+        Rows Removed by Filter: 30
+        Buffers: shared hit=1
+Planning:
+  Buffers: shared hit=70
+Planning Time: 0.308 ms
+Execution Time: 0.042 ms
+Fixture[size=10, history=DEPLETED] activeFilter=true
+Sort  (cost=1.71..1.72 rows=1 width=99) (actual time=0.013..0.013 rows=0 loops=1)
+  Sort Key: registration_order, id
+  Sort Method: quicksort  Memory: 25kB
+  Buffers: shared hit=1
+  ->  Seq Scan on fault_rules  (cost=0.00..1.70 rows=1 width=99) (actual time=0.010..0.011 rows=0 loops=1)
+        Filter: (((remaining_count IS NULL) OR (remaining_count > 0)) AND (upper((target_institution)::text) = 'BANK-0'::text))
+        Rows Removed by Filter: 40
+        Buffers: shared hit=1
+Planning Time: 0.177 ms
+Execution Time: 0.025 ms
+Fixture[size=10, history=NO_MATCH] activeFilter=false
+Sort  (cost=1.61..1.61 rows=1 width=100) (actual time=0.018..0.019 rows=10 loops=1)
+  Sort Key: registration_order, id
+  Sort Method: quicksort  Memory: 26kB
+  Buffers: shared hit=1
+  ->  Seq Scan on fault_rules  (cost=0.00..1.60 rows=1 width=100) (actual time=0.005..0.011 rows=10 loops=1)
+        Filter: (upper((target_institution)::text) = 'BANK-0'::text)
+        Rows Removed by Filter: 30
+        Buffers: shared hit=1
+Planning:
+  Buffers: shared hit=50
+Planning Time: 0.116 ms
+Execution Time: 0.029 ms
+Fixture[size=10, history=NO_MATCH] activeFilter=true
+Sort  (cost=1.71..1.72 rows=1 width=100) (actual time=0.017..0.018 rows=10 loops=1)
+  Sort Key: registration_order, id
+  Sort Method: quicksort  Memory: 26kB
+  Buffers: shared hit=1
+  ->  Seq Scan on fault_rules  (cost=0.00..1.70 rows=1 width=100) (actual time=0.005..0.012 rows=10 loops=1)
+        Filter: (((remaining_count IS NULL) OR (remaining_count > 0)) AND (upper((target_institution)::text) = 'BANK-0'::text))
+        Rows Removed by Filter: 30
+        Buffers: shared hit=1
+Planning Time: 0.044 ms
+Execution Time: 0.028 ms
+Fixture[size=1000, history=ACTIVE] activeFilter=false
+Sort  (cost=126.43..126.48 rows=20 width=100) (actual time=1.584..1.623 rows=1000 loops=1)
+  Sort Key: registration_order, id
+  Sort Method: quicksort  Memory: 142kB
+  Buffers: shared hit=66
+  ->  Seq Scan on fault_rules  (cost=0.00..126.00 rows=20 width=100) (actual time=0.010..1.274 rows=1000 loops=1)
+        Filter: (upper((target_institution)::text) = 'BANK-0'::text)
+        Rows Removed by Filter: 3000
+        Buffers: shared hit=66
+Planning:
+  Buffers: shared hit=52
+Planning Time: 0.257 ms
+Execution Time: 1.677 ms
+Fixture[size=1000, history=ACTIVE] activeFilter=true
+Sort  (cost=136.43..136.48 rows=20 width=100) (actual time=3.123..3.163 rows=1000 loops=1)
+  Sort Key: registration_order, id
+  Sort Method: quicksort  Memory: 142kB
+  Buffers: shared hit=66
+  ->  Seq Scan on fault_rules  (cost=0.00..136.00 rows=20 width=100) (actual time=0.008..2.829 rows=1000 loops=1)
+        Filter: (((remaining_count IS NULL) OR (remaining_count > 0)) AND (upper((target_institution)::text) = 'BANK-0'::text))
+        Rows Removed by Filter: 3000
+        Buffers: shared hit=66
+Planning Time: 0.057 ms
+Execution Time: 3.215 ms
+Fixture[size=1000, history=MIXED] activeFilter=false
+Sort  (cost=129.43..129.48 rows=20 width=100) (actual time=2.469..2.509 rows=1000 loops=1)
+  Sort Key: registration_order, id
+  Sort Method: quicksort  Memory: 149kB
+  Buffers: shared hit=69
+  ->  Seq Scan on fault_rules  (cost=0.00..129.00 rows=20 width=100) (actual time=0.009..1.753 rows=1000 loops=1)
+        Filter: (upper((target_institution)::text) = 'BANK-0'::text)
+        Rows Removed by Filter: 3000
+        Buffers: shared hit=69
+Planning:
+  Buffers: shared hit=52
+Planning Time: 0.375 ms
+Execution Time: 2.564 ms
+Fixture[size=1000, history=MIXED] activeFilter=true
+Sort  (cost=139.01..139.01 rows=2 width=100) (actual time=0.578..0.582 rows=100 loops=1)
+  Sort Key: registration_order, id
+  Sort Method: quicksort  Memory: 36kB
+  Buffers: shared hit=69
+  ->  Seq Scan on fault_rules  (cost=0.00..139.00 rows=2 width=100) (actual time=0.109..0.545 rows=100 loops=1)
+        Filter: (((remaining_count IS NULL) OR (remaining_count > 0)) AND (upper((target_institution)::text) = 'BANK-0'::text))
+        Rows Removed by Filter: 3900
+        Buffers: shared hit=69
+Planning Time: 0.059 ms
+Execution Time: 0.598 ms
+Fixture[size=1000, history=DEPLETED] activeFilter=false
+Sort  (cost=129.43..129.48 rows=20 width=100) (actual time=1.564..1.603 rows=1000 loops=1)
+  Sort Key: registration_order, id
+  Sort Method: quicksort  Memory: 150kB
+  Buffers: shared hit=69
+  ->  Seq Scan on fault_rules  (cost=0.00..129.00 rows=20 width=100) (actual time=0.008..1.212 rows=1000 loops=1)
+        Filter: (upper((target_institution)::text) = 'BANK-0'::text)
+        Rows Removed by Filter: 3000
+        Buffers: shared hit=69
+Planning:
+  Buffers: shared hit=52
+Planning Time: 0.152 ms
+Execution Time: 1.657 ms
+Fixture[size=1000, history=DEPLETED] activeFilter=true
+Sort  (cost=139.01..139.01 rows=1 width=100) (actual time=0.429..0.430 rows=0 loops=1)
+  Sort Key: registration_order, id
+  Sort Method: quicksort  Memory: 25kB
+  Buffers: shared hit=69
+  ->  Seq Scan on fault_rules  (cost=0.00..139.00 rows=1 width=100) (actual time=0.426..0.426 rows=0 loops=1)
+        Filter: (((remaining_count IS NULL) OR (remaining_count > 0)) AND (upper((target_institution)::text) = 'BANK-0'::text))
+        Rows Removed by Filter: 4000
+        Buffers: shared hit=69
+Planning Time: 0.108 ms
+Execution Time: 0.463 ms
+Fixture[size=1000, history=NO_MATCH] activeFilter=false
+Sort  (cost=129.43..129.48 rows=20 width=101) (actual time=0.994..1.034 rows=1000 loops=1)
+  Sort Key: registration_order, id
+  Sort Method: quicksort  Memory: 150kB
+  Buffers: shared hit=69
+  ->  Seq Scan on fault_rules  (cost=0.00..129.00 rows=20 width=101) (actual time=0.009..0.761 rows=1000 loops=1)
+        Filter: (upper((target_institution)::text) = 'BANK-0'::text)
+        Rows Removed by Filter: 3000
+        Buffers: shared hit=69
+Planning:
+  Buffers: shared hit=52
+Planning Time: 0.140 ms
+Execution Time: 1.084 ms
+Fixture[size=1000, history=NO_MATCH] activeFilter=true
+Sort  (cost=139.43..139.48 rows=20 width=101) (actual time=0.987..1.026 rows=1000 loops=1)
+  Sort Key: registration_order, id
+  Sort Method: quicksort  Memory: 150kB
+  Buffers: shared hit=69
+  ->  Seq Scan on fault_rules  (cost=0.00..139.00 rows=20 width=101) (actual time=0.008..0.755 rows=1000 loops=1)
+        Filter: (((remaining_count IS NULL) OR (remaining_count > 0)) AND (upper((target_institution)::text) = 'BANK-0'::text))
+        Rows Removed by Filter: 3000
+        Buffers: shared hit=69
+Planning Time: 0.051 ms
+Execution Time: 1.071 ms
