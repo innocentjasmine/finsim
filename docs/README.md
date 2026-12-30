@@ -39,6 +39,7 @@ If this index and a milestone page disagree about what runs today, check [api-ca
 | [architecture/authorizations.md](architecture/authorizations.md) | Platform-managed card authorization, hold, capture, void, and expiry lifecycle |
 | [architecture/virtual-clock.md](architecture/virtual-clock.md) | Virtual clock and deterministic Two-Clocks time-travel engine |
 | [architecture/simulation-lifecycle.md](architecture/simulation-lifecycle.md) | Snapshot, restore, reset, durable pending activation, and lifecycle benchmark |
+| [architecture/lifecycle-load.md](architecture/lifecycle-load.md) | Matched single-entry and batched opening journal benchmarks for reset and restore |
 | [architecture/capture-pool.md](architecture/capture-pool.md) | Authorization capture connection occupancy study and settlement ownership (`V15`) |
 | [architecture/payment-load.md](architecture/payment-load.md) | Opt-in local loopback payment load test (in-process participant doubles) |
 | [architecture/fault-load.md](architecture/fault-load.md) | Fault-rule query, contention and retry profile |

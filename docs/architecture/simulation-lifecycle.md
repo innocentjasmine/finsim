@@ -35,6 +35,8 @@ Reproducibility is per engine. Browser Demo Mode uses an independent 32-bit gene
 
 ## 3. Verified Latency Benchmark (`SimulationBenchmarkIntegrationTests`)
 
+For the matched four-way comparison with 100 measurements per operation, see [Opening journal benchmarks](lifecycle-load.md). The original and preliminary measurements below used ten samples each.
+
 Measured with `SimulationBenchmarkIntegrationTests` against PostgreSQL 17 (`postgres:17-alpine` via Testcontainers, Spring Boot 4.2.0, `Hibernate` batch size `250`, batch `UNNEST` account provisioning in `LedgerService`):
 
 - **Host environment:** Windows 11, Java `21.0.11` (`maxHeapMB=512`), `8` CPUs, Docker Desktop (`29.10.2`).
@@ -50,7 +52,7 @@ Measured with `SimulationBenchmarkIntegrationTests` against PostgreSQL 17 (`post
 
 > **Benchmark observations:**
 > - On the representative `2`-account `sandbox` fixture (`bank-a:ACC-1`, `bank-b:ACC-2`), `capture` (`16.26 ms` p50), `restore` (`36.14 ms` p50 / `40.58 ms` p95), and `reset` (`31.12 ms` p50 / `36.47 ms` p95) all complete under ADR 0005's `< 50 ms` objective even with `synchronous_commit=on`—roughly **1,000× faster** than cold container + Spring restart (`41.69 s`) and **15× faster** than cold Flyway DDL (`508 ms`).
-> - **Preliminary 10-iteration experiment — 50-account opening batching ([`#323`](https://github.com/mhnuk2007/finsim/issues/323)):** Partitioning `100–1,000` accounts in `SimulationLifecycleService.postConfiguredBaselineBalances` / `restoreLedgerBalances` into independently balanced 50-account `OPENING` batches (measured in a standalone run on Windows 11, Java 21.0.11, PostgreSQL 17.11, `shared_buffers=128MB`, `synchronous_commit=on`, 2 warmup / 10 measured iterations; the baseline table above was not rerun in the same session, and `#323` remains open for 100+ iteration measurements across 100- and 250-account variants) showed **higher observed median latency with mixed tail-latency results** versus the recorded single-entry baseline:
+> - **Preliminary 10-iteration experiment — 50-account opening batching ([`#323`](https://github.com/mhnuk2007/finsim/issues/323)):** Partitioning `100–1,000` accounts in `SimulationLifecycleService.postConfiguredBaselineBalances` / `restoreLedgerBalances` into independently balanced 50-account `OPENING` batches (measured in a standalone run on Windows 11, Java 21.0.11, PostgreSQL 17.11, `shared_buffers=128MB`, `synchronous_commit=on`, 2 warmup / 10 measured iterations; the baseline table above was not rerun in the same session, and the [follow-up](lifecycle-load.md) measures a reconstruction alongside the other variants) showed **higher observed median latency with mixed tail-latency results** versus the recorded single-entry baseline:
 >   - `100` accounts: restore `251.50` ms p50 / `269.79` ms p95; reset `242.08` ms p50 / `265.64` ms p95 *(reset p95 improved vs `340.56` ms)*.
 >   - `500` accounts: restore `1203.73` ms p50 / `1286.07` ms p95; reset `1220.74` ms p50 / `1329.47` ms p95 *(reset p95 improved vs `1358.58` ms)*.
 >   - `1,000` accounts: restore `2413.74` ms p50 / `3340.23` ms p95; reset `2478.89` ms p50 / `3942.84` ms p95 (`capture`: `17.47` ms p50 / `83.40` ms p95).
