@@ -12,6 +12,7 @@ import io.github.mhnuk2007.finsim.registry.internal.InstitutionRepository;
 import io.github.mhnuk2007.finsim.registry.internal.NetworkEntity;
 import io.github.mhnuk2007.finsim.registry.internal.NetworkRepository;
 import io.github.mhnuk2007.finsim.registry.internal.RegistryProperties;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -109,6 +110,8 @@ public class Registry {
     return networks.findById(id).orElseThrow(() -> new NetworkNotFound(id)).toDomain();
   }
 
+  private static final int DIRECTORY_BATCH_SIZE = 500;
+
   /**
    * Returns dynamic directory discovery information for a network: registered active member
    * institutions, base URLs, and declared capabilities.
@@ -116,15 +119,16 @@ public class Registry {
   @Transactional(readOnly = true)
   public NetworkDirectory directory(String networkId) {
     Network network = network(networkId);
-    List<NetworkDirectory.ParticipantDirectoryEntry> activeParticipants =
-        network.memberIds().stream()
-            .sorted()
-            .map(institutions::findById)
-            .flatMap(Optional::stream)
-            .map(InstitutionEntity::toDomain)
-            .filter(inst -> inst.status() == InstitutionStatus.ACTIVE)
-            .map(NetworkDirectory.ParticipantDirectoryEntry::from)
-            .toList();
+    List<String> sortedMemberIds = network.memberIds().stream().distinct().sorted().toList();
+    List<NetworkDirectory.ParticipantDirectoryEntry> activeParticipants = new ArrayList<>();
+    for (int start = 0; start < sortedMemberIds.size(); start += DIRECTORY_BATCH_SIZE) {
+      int end = Math.min(start + DIRECTORY_BATCH_SIZE, sortedMemberIds.size());
+      List<String> batch = sortedMemberIds.subList(start, end);
+      institutions.findWithCapabilitiesByIdsAndStatus(batch, InstitutionStatus.ACTIVE).stream()
+          .map(InstitutionEntity::toDomain)
+          .map(NetworkDirectory.ParticipantDirectoryEntry::from)
+          .forEach(activeParticipants::add);
+    }
     return new NetworkDirectory(
         network.id(), network.name(), network.currencies(), activeParticipants);
   }
