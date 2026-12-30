@@ -313,6 +313,102 @@ class SimulationLifecyclePersistenceIntegrationTests {
   }
 
   @Test
+  void overlappingFaultsKeepRegistrationOrderCountersDrawsAndTraceAcrossRestores() {
+    // Seed 42 misses twice, then triggers. Until then the earlier wildcard beats the
+    // concrete stage. The credit rule belongs to a different target.
+    String chance = registerFault("BANK-A", "DEBIT", FaultType.DELAY, 0.5, 1, 42L);
+    String wildcard = registerFault("bank-a", null, FaultType.DELAY, 1, 2, null);
+    String timeout = registerFault("bank-a", "DEBIT_SOURCE", FaultType.TIMEOUT, 1, 1, null);
+    String credit = registerFault("bank-b", "CREDIT", FaultType.DELAY, 1, 1, null);
+    String skipped = registerFault("bank-a", null, FaultType.TIMEOUT, 0.5, 1, 99L);
+    List<String> ids = List.of(chance, wildcard, timeout, credit, skipped);
+    jdbcTemplate.update("UPDATE fault_rules SET created_at = '2026-01-01T00:00:00Z'");
+    // Rewrite the first row so physical scan order is no longer a proxy for registration.
+    jdbcTemplate.update(
+        "UPDATE fault_rules SET updated_at = CURRENT_TIMESTAMP WHERE id = ?", chance);
+    String id = lifecycleService.captureSnapshot("overlap", null).snapshotId();
+    assertThat(JsonPath.<List<String>>read(snapshotJson(id), "$.faultRules[*].faultId"))
+        .containsExactlyElementsOf(ids);
+    List<List<String>> expected =
+        List.of(List.of(wildcard, credit), List.of(wildcard), List.of(chance), List.of(timeout));
+    for (int replay = 0; replay < 3; replay++) {
+      if (replay > 0) {
+        lifecycleService.restoreSnapshot(id);
+      }
+      assertThat(faultService.listActive())
+          .extracting(FaultRuleDto::faultId)
+          .containsExactlyElementsOf(ids);
+      DeterministicRandom reference = new DeterministicRandom(42L);
+      for (int step = 0; step < expected.size(); step++) {
+        Transfer transfer =
+            transferService
+                .executeTransfer(
+                    "sandbox", "overlap-key-" + step, transferRequest("1.00", "overlap"))
+                .transfer();
+        assertThat(
+                jdbcTemplate.queryForList(
+                    "SELECT fault_id FROM transfer_trace_events WHERE transfer_id = ? AND kind = 'FAULT_INJECTED' ORDER BY id",
+                    String.class,
+                    transfer.getId()))
+            .containsExactlyElementsOf(expected.get(step));
+        if (step < 3) {
+          reference.nextDouble();
+        }
+        assertThat(faultService.evaluator().snapshotState().prngStates())
+            .containsOnlyKeys(chance)
+            .containsEntry(chance, reference.snapshotState());
+        assertThat(
+                jdbcTemplate.queryForObject(
+                    "SELECT remaining_count FROM fault_rules WHERE id = ?",
+                    Integer.class,
+                    wildcard))
+            .isEqualTo(Math.max(1 - step, 0));
+      }
+      assertThat(faultService.listActive())
+          .extracting(FaultRuleDto::faultId)
+          .containsExactly(skipped);
+      assertThat(faultService.listActive().getFirst().times()).isOne();
+    }
+
+    lifecycleService.restoreSnapshot(id);
+    assertThat(faultService.delete(wildcard)).isTrue();
+    String appended = registerFault("bank-a", null, FaultType.DELAY, 1, 2, null);
+    assertThat(faultService.listActive())
+        .extracting(FaultRuleDto::faultId)
+        .containsExactly(chance, timeout, credit, skipped, appended);
+  }
+
+  @Test
+  void snapshotBeforeFirstDrawPreservesAnImplicitSeed() {
+    String first = registerFault("bank-a", null, FaultType.TIMEOUT, 0.5, 1, null);
+    registerFault("bank-a", null, FaultType.DELAY, 1, 1, null);
+    String id = lifecycleService.captureSnapshot("before-first-draw", null).snapshotId();
+    FaultDecision expected = faultService.evaluateOutboundCall("bank-a", "debit_source");
+    FaultEvaluator.SnapshotState after = faultService.evaluator().snapshotState();
+    assertThat(after.prngStates().get(first).drawIndex()).isOne();
+    lifecycleService.restoreSnapshot(id);
+    assertThat(faultService.evaluateOutboundCall("bank-a", "debit_source")).isEqualTo(expected);
+    assertThat(faultService.evaluator().snapshotState()).isEqualTo(after);
+  }
+
+  private String registerFault(
+      String target, String stage, FaultType type, double probability, int times, Long seed) {
+    return faultService
+        .register(
+            new FaultRuleDto(
+                null,
+                target,
+                type,
+                type == FaultType.DELAY ? 1 : null,
+                probability,
+                times,
+                seed,
+                stage,
+                FaultBehavior.BEFORE_PROCESSING))
+        .faultId();
+  }
+
+  @Test
   void apiRoundTripPreservesExactMixedPrngCursor() throws Exception {
     DeterministicRandom source = new DeterministicRandom(42L);
     source.nextDouble();

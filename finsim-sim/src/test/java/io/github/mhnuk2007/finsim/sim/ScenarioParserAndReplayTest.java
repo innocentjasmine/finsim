@@ -22,6 +22,23 @@ class ScenarioParserAndReplayTest {
   private final ScenarioRunner runner = new ScenarioRunner();
 
   @Test
+  void overlappingFaultsReplayInDeclarationOrderAcrossLegs() throws Exception {
+    try (InputStream in = getClass().getResourceAsStream("/scenarios/overlapping-faults.yaml")) {
+      assertThat(in).isNotNull();
+      ScenarioDefinition scenario =
+          parser.parseYaml(new String(in.readAllBytes(), StandardCharsets.UTF_8));
+      ReplayReport report = runner.runWithReplayVerification(scenario);
+      assertThat(report.passed()).isTrue();
+      for (ScenarioRunResult run : List.of(report.initialRun(), report.replayRun())) {
+        assertThat(run.rawTrace())
+            .filteredOn(event -> "FAULT_INJECTED".equals(event.kind()))
+            .extracting(TraceEvent::faultId)
+            .containsExactly("z-first", "credit", "a-next");
+      }
+    }
+  }
+
+  @Test
   void parsesAndReplaysLostCreditScenarioWithDeterminism() throws Exception {
     String yaml;
     try (InputStream in =

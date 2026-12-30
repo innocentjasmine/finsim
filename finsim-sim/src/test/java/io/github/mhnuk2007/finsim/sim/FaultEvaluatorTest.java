@@ -16,6 +16,43 @@ class FaultEvaluatorTest {
   private final FaultEvaluator evaluator = new FaultEvaluator();
 
   @Test
+  void onlyEligibleRulesBeforeTheWinnerCanDraw() {
+    List<FaultRule> rules =
+        List.of(
+            new FaultRule("literal", "*", FaultType.TIMEOUT, null, 0.5, 1, 42L),
+            new FaultRule("exhausted", "bank-a", FaultType.TIMEOUT, null, 0.5, 0, 42L),
+            new FaultRule(
+                "specific",
+                "bank-a",
+                FaultType.TIMEOUT,
+                null,
+                0.5,
+                1,
+                42L,
+                "CREDIT_DESTINATION",
+                FaultBehavior.BEFORE_PROCESSING),
+            new FaultRule(
+                "alias",
+                "BANK-A",
+                FaultType.TIMEOUT,
+                null,
+                0.5,
+                1,
+                42L,
+                "CREDIT",
+                FaultBehavior.BEFORE_PROCESSING),
+            new FaultRule("wildcard", "bank-a", FaultType.DELAY, 1, 1, 2, null),
+            new FaultRule("later", "bank-a", FaultType.TIMEOUT, null, 0.5, 1, 42L));
+
+    // CREDIT matches resolve_credit, but the first seed-42 draw misses.
+    var result = evaluator.evaluate(rules, "bank-a", "resolve_credit");
+    assertThat(result.decision().matchedRule().faultId()).isEqualTo("wildcard");
+    assertThat(result.updatedRule().orElseThrow().remainingCount()).isOne();
+    assertThat(evaluator.snapshotState().prngStates()).containsOnlyKeys("alias");
+    assertThat(evaluator.snapshotState().prngStates().get("alias").drawIndex()).isOne();
+  }
+
+  @Test
   void validatesRuleConfiguration() {
     assertThatThrownBy(() -> new FaultRule("", "bank-b", FaultType.TIMEOUT, null, 1.0, null, null))
         .isInstanceOf(IllegalArgumentException.class);

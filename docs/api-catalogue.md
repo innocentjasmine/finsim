@@ -136,7 +136,7 @@ The [Quickstart](quickstart.md#local-recovery) creates the same rule via the CLI
 | Method & Path | Status | HTTP Statuses | Purpose & Notes |
 |---|---|---|---|
 | `POST /api/v1/faults` | `[Implemented]` | `201`, `400`, `403` | Register a fault rule (`DELAY`, `TIMEOUT`, `DUPLICATE_DELIVERY`), optionally scoped by `stage`, `behavior` (`BEFORE_PROCESSING` default, or `RESPONSE_LOST_AFTER_PROCESSING` for `TIMEOUT`), `times`, and deterministic PRNG `seed` (`403 ADMIN_DISABLED` when `finsim.platform.fault-injection-enabled=false` without `adminBearer`). |
-| `GET /api/v1/faults` | `[Implemented]` | `200` | List active fault rules. |
+| `GET /api/v1/faults` | `[Implemented]` | `200` | List active fault rules in [evaluation order](contract-v1.md#overlapping-fault-rules). |
 | `DELETE /api/v1/faults` | `[Implemented]` | `204`, `403` | Atomically remove all active fault rules and reset PRNG evaluator state (`#193`/`#266`; `403 ADMIN_DISABLED` without `adminBearer`). |
 | `DELETE /api/v1/faults/{faultId}` | `[Implemented]` | `204`, `403`, `404` | Remove one fault rule by `faultId` (`403 ADMIN_DISABLED` without `adminBearer`). |
 
@@ -209,5 +209,5 @@ All M3 and Horizon routes are **`[Planned]`** and require an ADR before implemen
 | Simulation snapshots & reset | Plural `/api/v1/simulations/{snapshots,snapshots/{snapshotId}/restore,reset,status}` guarded by `SimulationControlGuard` | Singular `/api/v1/simulation/*` or `?snapshotId=` query restore |
 | Ledger HTTP reads | `/api/v1/ledger/balances`, `/api/v1/ledger/accounts/{institutionId}/{accountReference}/entries`, `/api/v1/ledger/transactions/{transactionId}` | Duplicate `/api/v1/accounts/...` paths or single-field account IDs |
 | Monetary precision | String decimal, `BigDecimal`, SQL `NUMERIC(22, 8)` | `float`, `double`, or reduced SQL scale |
-| Flyway migrations | Sequential after `V16__interrupted_simulation_runs.sql` (`V17+`) | Colliding version numbers across PRs |
+| Flyway migrations | Sequential after `V17__fault_rule_registration_order.sql` (`V18+`) | Colliding version numbers across PRs |
 | Hosted `prod` safety | `finsim.simulation.control-enabled=false`, `finsim.platform.admin-enabled=false`, `finsim.platform.fault-injection-enabled=false`, `finsim.registry.allow-private-addresses=false` | Unprotected admin, fault, or clock/snapshot mutations in `prod` |

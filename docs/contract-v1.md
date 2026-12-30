@@ -62,6 +62,16 @@ FinSim never reads or writes your database. It only knows what your institution 
 
 [Simulation controls](architecture/simulation-lifecycle.md) can be disabled on hosted servers. [Card holds](architecture/authorizations.md) are managed by the platform. Refunds use a separate transfer referencing a capture. For optional participant extensions and proposed routes see the [catalogue](api-catalogue.md).
 
+## Overlapping fault rules
+
+FinSim evaluates active rules in registration order. **The first rule that triggers wins.** A more specific stage never jumps the queue. For example, register a one-use delay for all stages on `bank-a`, then a timeout for `DEBIT_SOURCE` on the same bank. With probability 1, the first debit is delayed and the next debit times out.
+
+- Match the institution ID case-insensitively. Targets are literal, so `*` cannot match every bank.
+- An omitted stage matches all stages. A call without a stage can match only an unrestricted rule. Stage names are case-insensitive. `DEBIT` includes `DEBIT_SOURCE`, `CREDIT` includes `CREDIT_DESTINATION`, `RESOLVE_CREDIT` and `COMPENSATE_UNFULFILLED`, and `REVERSAL` includes `RESOLVE_REVERSAL`. Concrete stages match only themselves.
+- Skip exhausted and nonmatching rules. Probabilities 0 and 1 require no random draw. Each eligible intermediate probability consumes one draw from that rule's stream. A miss continues to the next rule. Only the winner consumes one finite `times` count. Later rules keep their counts and random positions.
+- `GET /api/v1/faults` lists active rules in evaluation order. Each POST appends a new rule with a server-generated ID. Delete and re-register to replace a rule at the end. Concurrent registrations follow database sequence allocation, with ascending rule ID breaking ties. Equal creation timestamps do not override this order.
+- A [snapshot restore](architecture/simulation-lifecycle.md#fault-generator-replay) replaces the entire set in saved order, retaining rule IDs, remaining counts and captured random positions. Java scenarios use declaration order. Browser Demo Mode follows the same first-trigger policy for shared stages. Compare effects across engines with deterministic probabilities. Seeded random samples are reproducible within each engine only.
+
 ## Request and response rules
 
 1. **Idempotency.** Use an `Idempotency-Key` of 8–128 characters on payment legs and transfer creation. Identical transfer replay in the active run returns `200` except while `UNKNOWN` or stale `IN_PROGRESS`, where it returns `409 RECONCILIATION_REQUIRED`. A different payload returns `409 IDEMPOTENCY_CONFLICT`. Inspect the returned state on every replay. A missing key returns `400`. Registry operations use natural keys. Check each operation in OpenAPI.

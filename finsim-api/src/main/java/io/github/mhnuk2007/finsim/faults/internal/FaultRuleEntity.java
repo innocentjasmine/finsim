@@ -50,6 +50,9 @@ public class FaultRuleEntity {
   @Column(name = "version", nullable = false)
   private long version;
 
+  @Column(name = "registration_order", nullable = false, updatable = false)
+  private long registrationOrder;
+
   @Column(name = "created_at", nullable = false)
   private Instant createdAt;
 
@@ -91,6 +94,33 @@ public class FaultRuleEntity {
       String stage,
       FaultBehavior behavior,
       Instant now) {
+    this(
+        id,
+        targetInstitution,
+        faultType,
+        delayMs,
+        probability,
+        remainingCount,
+        seed,
+        stage,
+        behavior,
+        now,
+        0L);
+  }
+
+  public FaultRuleEntity(
+      String id,
+      String targetInstitution,
+      FaultType faultType,
+      Integer delayMs,
+      double probability,
+      Integer remainingCount,
+      Long seed,
+      String stage,
+      FaultBehavior behavior,
+      Instant now,
+      long registrationOrder) {
+    this.registrationOrder = registrationOrder;
     this.id = id;
     this.targetInstitution = targetInstitution;
     this.faultType = faultType;
@@ -151,6 +181,10 @@ public class FaultRuleEntity {
 
   public long getVersion() {
     return version;
+  }
+
+  public long getRegistrationOrder() {
+    return registrationOrder;
   }
 
   public Instant getCreatedAt() {

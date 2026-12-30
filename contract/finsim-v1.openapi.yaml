@@ -458,7 +458,7 @@ paths:
       tags: [Network API]
       operationId: addFault
       summary: Add a fault rule on calls from FinSim to a participant.
-      description: Adds a fault rule (DELAY, TIMEOUT, or DUPLICATE_DELIVERY) on calls from FinSim to a participant.
+      description: Appends a rule. The first matching rule that triggers in registration order wins and consumes one finite count. A probability miss continues to the next rule. Stage specificity does not change precedence.
       security:
         - {}
         - adminBearer: []
@@ -484,7 +484,7 @@ paths:
       tags: [Network API]
       operationId: listFaults
       summary: List active fault rules.
-      description: Lists the fault rules currently active.
+      description: Lists active rules in evaluation order, by registration position then rule ID. Snapshot restore preserves the saved list order.
       responses:
         "200":
           description: Active rules.
@@ -1425,7 +1425,7 @@ components:
       required: [target, type]
       properties:
         faultId: { type: string, readOnly: true }
-        target: { type: string, description: Institution id the rule applies to. }
+        target: { type: string, description: Literal institution ID matched case-insensitively. Target wildcards are not supported. }
         type: { type: string, enum: [DELAY, TIMEOUT, DUPLICATE_DELIVERY] }
         delayMs: { type: integer, minimum: 0, description: Used by DELAY. }
         probability: { type: number, minimum: 0, maximum: 1, default: 1 }

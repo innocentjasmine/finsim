@@ -23,6 +23,10 @@ FinSim isolates mutable simulation runs without restarting JVMs or PostgreSQL co
 
 ### Fault generator replay
 
+The API captures active rules in [evaluation order](../contract-v1.md#overlapping-fault-rules). The position in the checksummed `faultRules` array is the saved rank. Restore replaces all rules and assigns ranks in array order, independent of insertion order and restore timestamps. Legacy snapshots use the array order actually saved, since earlier registration order cannot be inferred. The same-boot requirement still applies. New registrations follow all restored rules.
+
+For a newly registered probabilistic rule with no explicit seed, Java initializes its random stream without consuming a draw. Even a snapshot taken before the first eligible call therefore preserves the starting state. Independent registrations need an explicit seed to reproduce the same stream.
+
 The Java engine preserves `java.util.Random` sequences for the same seed and ordered calls, including integer bounds. A double takes two generator steps. A bounded integer can take one or more because rejected samples consume steps too. [Snapshot schema 2](../database.md#simulation_snapshots) stores the exact cursor, so restoring each rule takes constant time regardless of the number of previous draws.
 
 Schema 1 only recorded the seed and count. The evaluator used doubles, so the reader advances the generator by that many double draws using repeated squaring in logarithmic time. A legacy pair cannot reconstruct a mixed history. A subsequent capture writes schema 2. For seed `42`, the next double after `nextInt(10)` is `0.05466526274716077`. After one double it is `0.6832234717598454`.

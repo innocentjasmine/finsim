@@ -107,7 +107,7 @@ class SimulationRunContextTest {
             T0);
     FaultRuleEntity exhausted =
         new FaultRuleEntity("fault-done", "bank-b", FaultType.TIMEOUT, null, 1.0, 0, null, T0);
-    when(repo.findAll()).thenReturn(List.of(active, exhausted));
+    when(repo.findInRegistrationOrder()).thenReturn(List.of(active, exhausted));
 
     FaultService faultService = new FaultService(repo, Clock.fixed(T0, ZoneOffset.UTC), null);
     List<FaultRuleDto> snap = faultService.snapshotActiveRules();
