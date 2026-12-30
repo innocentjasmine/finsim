@@ -369,3 +369,21 @@ You can run the full API application against an ephemeral Testcontainers databas
 ./gradlew :finsim-api:bootTestRun
 ```
 This starts the Spring Boot application on `http://localhost:8080` backed by a temporary Testcontainers PostgreSQL 17 instance.
+
+### Pre-V13 Legacy `institutions` Preflight & Archive Procedure
+`V13__drop_legacy_institutions.sql` drops the unused `institutions` table from `V1__baseline.sql` (superseded by `registry_institutions` in `V2__registry.sql`). Before upgrading a deployed database from `V12` or earlier to `V13+`, check for any rows and archive them if non-empty:
+
+```sql
+-- 1. Preflight check: verify whether legacy rows exist.
+SELECT COUNT(*) FROM institutions;
+
+-- 2. If non-zero, archive to an isolated snapshot table before running V13.
+CREATE TABLE IF NOT EXISTS institutions_legacy_archive AS
+SELECT *, CURRENT_TIMESTAMP AS archived_at
+FROM institutions;
+
+-- 3. Confirm registry_institutions holds all active participants before proceeding.
+SELECT institution_id, status FROM registry_institutions ORDER BY institution_id;
+```
+
+Do not rewrite or edit already-applied Flyway migrations; run the upgrade forward so Flyway checksums remain intact. `PopulatedMigrationUpgradeTests` verifies both `V8 -> current` and `V12 -> current` populated upgrades against PostgreSQL 17.
