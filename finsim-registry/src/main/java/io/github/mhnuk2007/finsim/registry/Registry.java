@@ -13,7 +13,9 @@ import io.github.mhnuk2007.finsim.registry.internal.NetworkEntity;
 import io.github.mhnuk2007.finsim.registry.internal.NetworkRepository;
 import io.github.mhnuk2007.finsim.registry.internal.RegistryProperties;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
@@ -124,13 +126,22 @@ public class Registry {
     for (int start = 0; start < sortedMemberIds.size(); start += DIRECTORY_BATCH_SIZE) {
       int end = Math.min(start + DIRECTORY_BATCH_SIZE, sortedMemberIds.size());
       List<String> batch = sortedMemberIds.subList(start, end);
-      institutions.findWithCapabilitiesByIdsAndStatus(batch, InstitutionStatus.ACTIVE).stream()
-          .map(InstitutionEntity::toDomain)
-          .map(NetworkDirectory.ParticipantDirectoryEntry::from)
-          .forEach(activeParticipants::add);
+      Map<String, Institution> fetchedById = new HashMap<>(batch.size());
+      for (InstitutionEntity entity :
+          institutions.findWithCapabilitiesByIdsAndStatus(batch, InstitutionStatus.ACTIVE)) {
+        Institution domain = entity.toDomain();
+        fetchedById.put(domain.id(), domain);
+      }
+      // Emit in Java's natural sortedMemberIds order so database collation cannot reorder results.
+      for (String memberId : batch) {
+        Institution domain = fetchedById.get(memberId);
+        if (domain != null) {
+          activeParticipants.add(NetworkDirectory.ParticipantDirectoryEntry.from(domain));
+        }
+      }
     }
     return new NetworkDirectory(
-        network.id(), network.name(), network.currencies(), activeParticipants);
+        network.id(), network.name(), network.currencies(), List.copyOf(activeParticipants));
   }
 
   /** Adds an institution to a network. Idempotent. */
