@@ -614,8 +614,9 @@ public class LedgerService {
       String runId, Set<AccountKey> sortedKeys, Instant now) {
     if (jdbcTemplate != null && sortedKeys.size() > 1) {
       batchInsertAccountsIfAbsent(runId, sortedKeys, now);
+      List<String> lockedIds = lockRequestedAccountIds(runId, sortedKeys);
       Map<AccountKey, AccountEntity> existingByKey = new LinkedHashMap<>();
-      for (AccountEntity entity : accountRepository.findAllForUpdateBySimulationRunId(runId)) {
+      for (AccountEntity entity : accountRepository.findAllById(lockedIds)) {
         existingByKey.put(
             new AccountKey(
                 entity.getInstitutionId(), entity.getAccountReference(), entity.getCurrency()),
@@ -654,6 +655,39 @@ public class LedgerService {
       locked.put(key, entity);
     }
     return locked;
+  }
+
+  private List<String> lockRequestedAccountIds(String runId, Set<AccountKey> sortedKeys) {
+    int count = sortedKeys.size();
+    String[] insts = new String[count];
+    String[] refs = new String[count];
+    String[] curs = new String[count];
+    int idx = 0;
+    for (AccountKey key : sortedKeys) {
+      insts[idx] = key.institutionId();
+      refs[idx] = key.accountReference();
+      curs[idx] = key.currency();
+      idx++;
+    }
+    return jdbcTemplate.query(
+        con -> {
+          PreparedStatement ps =
+              con.prepareStatement(
+                  "SELECT a.id FROM accounts a"
+                      + " JOIN unnest(?::text[], ?::text[], ?::text[]) AS k(inst, ref, cur)"
+                      + "   ON a.simulation_run_id = ?"
+                      + "  AND a.institution_id = k.inst"
+                      + "  AND a.account_reference = k.ref"
+                      + "  AND a.currency = k.cur"
+                      + " ORDER BY a.institution_id ASC, a.account_reference ASC, a.currency ASC"
+                      + " FOR UPDATE OF a");
+          ps.setArray(1, con.createArrayOf("text", insts));
+          ps.setArray(2, con.createArrayOf("text", refs));
+          ps.setArray(3, con.createArrayOf("text", curs));
+          ps.setString(4, runId);
+          return ps;
+        },
+        (rs, rowNum) -> rs.getString(1));
   }
 
   private void batchInsertAccountsIfAbsent(String runId, Set<AccountKey> sortedKeys, Instant now) {
