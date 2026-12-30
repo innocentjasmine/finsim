@@ -166,6 +166,7 @@ class ScopedPostingLocksIntegrationTests {
 
       assertThat(sharedLockHeld.await(5, TimeUnit.SECONDS)).isTrue();
 
+      String blockedTxId = "tx-376-shared-blocked-" + UUID.randomUUID();
       assertThatThrownBy(
               () ->
                   tx.executeWithoutResult(
@@ -174,8 +175,8 @@ class ScopedPostingLocksIntegrationTests {
                         ledgerService.postEntry(
                             new PostJournalCommand(
                                 runId,
-                                "tx-376-shared-blocked-" + UUID.randomUUID(),
-                                "idem-376-shared-blocked-" + UUID.randomUUID(),
+                                blockedTxId,
+                                "idem-" + blockedTxId,
                                 JournalEntryType.STANDARD,
                                 null,
                                 null,
@@ -187,7 +188,36 @@ class ScopedPostingLocksIntegrationTests {
                                     new PostingLine(
                                         b, PostingDirection.CREDIT, Money.of("10.00", "USD")))));
                       }))
-          .isInstanceOf(DataAccessException.class);
+          .isInstanceOf(DataAccessException.class)
+          .satisfies(
+              ex -> {
+                Throwable cause = ex;
+                String sqlState = null;
+                while (cause != null) {
+                  if (cause instanceof java.sql.SQLException sqlEx) {
+                    sqlState = sqlEx.getSQLState();
+                    break;
+                  }
+                  cause = cause.getCause();
+                }
+                assertThat(sqlState).isEqualTo("55P03");
+              });
+
+      assertThat(
+              jdbcTemplate.queryForObject(
+                  "SELECT COUNT(*) FROM journal_entries WHERE simulation_run_id = ? AND transaction_id = ?",
+                  Long.class,
+                  runId,
+                  blockedTxId))
+          .isZero();
+      assertThat(
+              jdbcTemplate.queryForObject(
+                  "SELECT COUNT(*) FROM journal_postings jp JOIN journal_entries je ON je.id = jp.journal_entry_id"
+                      + " WHERE je.simulation_run_id = ? AND je.transaction_id = ?",
+                  Long.class,
+                  runId,
+                  blockedTxId))
+          .isZero();
 
       releaseShared.countDown();
       sharedHolder.get(5, TimeUnit.SECONDS);
@@ -303,6 +333,27 @@ class ScopedPostingLocksIntegrationTests {
                 Long.class,
                 runId))
         .isEqualTo(24L);
+
+    // Every submitted transaction_id appears exactly once with exactly 2 posting lines.
+    for (int i = 0; i < pairs; i++) {
+      for (String expectedTxId : List.of("tx-376-ab-" + i, "tx-376-ba-" + i)) {
+        assertThat(
+                jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM journal_entries WHERE simulation_run_id = ? AND transaction_id = ?",
+                    Long.class,
+                    runId,
+                    expectedTxId))
+            .isEqualTo(1L);
+        assertThat(
+                jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM journal_postings jp JOIN journal_entries je ON je.id = jp.journal_entry_id"
+                        + " WHERE je.simulation_run_id = ? AND je.transaction_id = ?",
+                    Long.class,
+                    runId,
+                    expectedTxId))
+            .isEqualTo(2L);
+      }
+    }
 
     for (AccountRef acc : List.of(a, b)) {
       BigDecimal debits =
