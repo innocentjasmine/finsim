@@ -1,6 +1,7 @@
 package io.github.mhnuk2007.finsim;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.mhnuk2007.finsim.core.AccountRef;
 import io.github.mhnuk2007.finsim.core.JournalEntryType;
@@ -25,6 +26,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -60,8 +62,8 @@ class ScopedPostingLocksIntegrationTests {
 
   @Test
   @DisplayName(
-      "Issue #376: posting locks only touched accounts and does not block on an unrelated locked account")
-  void doesNotBlockOnUnrelatedLockedAccount() throws Exception {
+      "Issue #376: posting completes while an unrelated account remains locked, and blocks on a shared locked account")
+  void doesNotBlockOnUnrelatedLockedAccountAndBlocksOnSharedAccount() throws Exception {
     String runId = "run-376-iso-" + UUID.randomUUID();
     AccountRef a = AccountRef.of("bank-a", "A-1");
     AccountRef b = AccountRef.of("bank-b", "B-1");
@@ -77,12 +79,12 @@ class ScopedPostingLocksIntegrationTests {
             new OpeningBalanceAllocation(b, Money.of("100.00", "USD")),
             new OpeningBalanceAllocation(unrelated, Money.of("100.00", "USD"))));
 
-    CountDownLatch lockHeld = new CountDownLatch(1);
-    CountDownLatch releaseLock = new CountDownLatch(1);
+    CountDownLatch unrelatedLockHeld = new CountDownLatch(1);
+    CountDownLatch releaseUnrelated = new CountDownLatch(1);
     TransactionTemplate tx = new TransactionTemplate(transactionManager);
-    ExecutorService pool = Executors.newSingleThreadExecutor();
+    ExecutorService pool = Executors.newFixedThreadPool(2);
     try {
-      Future<?> holder =
+      Future<?> unrelatedHolder =
           pool.submit(
               () ->
                   tx.executeWithoutResult(
@@ -93,42 +95,126 @@ class ScopedPostingLocksIntegrationTests {
                             runId,
                             unrelated.institutionId(),
                             unrelated.accountReference());
-                        lockHeld.countDown();
+                        unrelatedLockHeld.countDown();
                         try {
-                          releaseLock.await(5, TimeUnit.SECONDS);
+                          releaseUnrelated.await();
                         } catch (InterruptedException e) {
                           Thread.currentThread().interrupt();
                         }
                       }));
 
-      assertThat(lockHeld.await(5, TimeUnit.SECONDS)).isTrue();
+      assertThat(unrelatedLockHeld.await(5, TimeUnit.SECONDS)).isTrue();
 
-      // Posting between A and B must complete immediately even though UNRELATED is FOR UPDATE.
-      ledgerService.postEntry(
-          new PostJournalCommand(
-              runId,
-              "tx-376-disjoint-" + UUID.randomUUID(),
-              "idem-376-disjoint-" + UUID.randomUUID(),
-              JournalEntryType.STANDARD,
-              null,
-              null,
-              T0,
-              "Disjoint transfer",
-              List.of(
-                  new PostingLine(a, PostingDirection.DEBIT, Money.of("25.00", "USD")),
-                  new PostingLine(b, PostingDirection.CREDIT, Money.of("25.00", "USD")))));
+      // Worker posts A -> B with a tight lock_timeout while unrelated remains explicitly locked.
+      Future<?> disjointPost =
+          pool.submit(
+              () ->
+                  tx.executeWithoutResult(
+                      status -> {
+                        jdbcTemplate.execute("SET LOCAL lock_timeout = '500ms'");
+                        ledgerService.postEntry(
+                            new PostJournalCommand(
+                                runId,
+                                "tx-376-disjoint-" + UUID.randomUUID(),
+                                "idem-376-disjoint-" + UUID.randomUUID(),
+                                JournalEntryType.STANDARD,
+                                null,
+                                null,
+                                T0,
+                                "Disjoint transfer",
+                                List.of(
+                                    new PostingLine(
+                                        a, PostingDirection.DEBIT, Money.of("25.00", "USD")),
+                                    new PostingLine(
+                                        b, PostingDirection.CREDIT, Money.of("25.00", "USD")))));
+                      }));
 
-      releaseLock.countDown();
-      holder.get(5, TimeUnit.SECONDS);
+      // Must complete before releaseUnrelated is counted down.
+      disjointPost.get(2, TimeUnit.SECONDS);
+      assertThat(unrelatedHolder.isDone()).isFalse();
+
+      releaseUnrelated.countDown();
+      unrelatedHolder.get(5, TimeUnit.SECONDS);
     } finally {
-      releaseLock.countDown();
+      releaseUnrelated.countDown();
       pool.shutdownNow();
     }
 
+    // Shared-account control: locking participating account A must block / hit lock_timeout.
+    CountDownLatch sharedLockHeld = new CountDownLatch(1);
+    CountDownLatch releaseShared = new CountDownLatch(1);
+    ExecutorService controlPool = Executors.newSingleThreadExecutor();
+    try {
+      Future<?> sharedHolder =
+          controlPool.submit(
+              () ->
+                  tx.executeWithoutResult(
+                      status -> {
+                        jdbcTemplate.queryForObject(
+                            "SELECT id FROM accounts WHERE simulation_run_id = ? AND institution_id = ? AND account_reference = ? FOR UPDATE",
+                            String.class,
+                            runId,
+                            a.institutionId(),
+                            a.accountReference());
+                        sharedLockHeld.countDown();
+                        try {
+                          releaseShared.await();
+                        } catch (InterruptedException e) {
+                          Thread.currentThread().interrupt();
+                        }
+                      }));
+
+      assertThat(sharedLockHeld.await(5, TimeUnit.SECONDS)).isTrue();
+
+      assertThatThrownBy(
+              () ->
+                  tx.executeWithoutResult(
+                      status -> {
+                        jdbcTemplate.execute("SET LOCAL lock_timeout = '300ms'");
+                        ledgerService.postEntry(
+                            new PostJournalCommand(
+                                runId,
+                                "tx-376-shared-blocked-" + UUID.randomUUID(),
+                                "idem-376-shared-blocked-" + UUID.randomUUID(),
+                                JournalEntryType.STANDARD,
+                                null,
+                                null,
+                                T0,
+                                "Blocked shared transfer",
+                                List.of(
+                                    new PostingLine(
+                                        a, PostingDirection.DEBIT, Money.of("10.00", "USD")),
+                                    new PostingLine(
+                                        b, PostingDirection.CREDIT, Money.of("10.00", "USD")))));
+                      }))
+          .isInstanceOf(DataAccessException.class);
+
+      releaseShared.countDown();
+      sharedHolder.get(5, TimeUnit.SECONDS);
+    } finally {
+      releaseShared.countDown();
+      controlPool.shutdownNow();
+    }
+
+    // After release, the transfer succeeds cleanly.
+    ledgerService.postEntry(
+        new PostJournalCommand(
+            runId,
+            "tx-376-shared-ok-" + UUID.randomUUID(),
+            "idem-376-shared-ok-" + UUID.randomUUID(),
+            JournalEntryType.STANDARD,
+            null,
+            null,
+            T0,
+            "Shared transfer after release",
+            List.of(
+                new PostingLine(a, PostingDirection.DEBIT, Money.of("10.00", "USD")),
+                new PostingLine(b, PostingDirection.CREDIT, Money.of("10.00", "USD")))));
+
     assertThat(ledgerService.findAccountBalance(runId, a, "USD").orElseThrow().settledBalance())
-        .isEqualByComparingTo("75.00");
+        .isEqualByComparingTo("65.00");
     assertThat(ledgerService.findAccountBalance(runId, b, "USD").orElseThrow().settledBalance())
-        .isEqualByComparingTo("125.00");
+        .isEqualByComparingTo("135.00");
     assertThat(
             ledgerService
                 .findAccountBalance(runId, unrelated, "USD")
@@ -139,7 +225,7 @@ class ScopedPostingLocksIntegrationTests {
 
   @Test
   @DisplayName(
-      "Issue #376: concurrent first-use inserts and reversed account-order transfers conserve exact balances")
+      "Issue #376: concurrent first-use inserts and reversed account-order transfers lose zero postings and create no duplicate accounts")
   void concurrentFirstUseAndReversedOrderConserveBalances() throws Exception {
     String runId = "run-376-race-" + UUID.randomUUID();
     AccountRef a = AccountRef.of("bank-a", "RACE-1");
@@ -201,10 +287,45 @@ class ScopedPostingLocksIntegrationTests {
       pool.shutdownNow();
     }
 
-    assertThat(ledgerService.findAccountBalance(runId, a, "USD").orElseThrow().settledBalance())
-        .isEqualByComparingTo(BigDecimal.ZERO);
-    assertThat(ledgerService.findAccountBalance(runId, b, "USD").orElseThrow().settledBalance())
-        .isEqualByComparingTo(BigDecimal.ZERO);
+    assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM accounts WHERE simulation_run_id = ?", Long.class, runId))
+        .isEqualTo(2L);
+    assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM journal_entries WHERE simulation_run_id = ?",
+                Long.class,
+                runId))
+        .isEqualTo(12L);
+    assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM journal_postings WHERE simulation_run_id = ?",
+                Long.class,
+                runId))
+        .isEqualTo(24L);
+
+    for (AccountRef acc : List.of(a, b)) {
+      BigDecimal debits =
+          jdbcTemplate.queryForObject(
+              "SELECT SUM(jp.amount) FROM journal_postings jp JOIN accounts ac ON ac.id = jp.account_id"
+                  + " WHERE jp.simulation_run_id = ? AND ac.institution_id = ? AND ac.account_reference = ? AND jp.direction = 'DEBIT'",
+              BigDecimal.class,
+              runId,
+              acc.institutionId(),
+              acc.accountReference());
+      BigDecimal credits =
+          jdbcTemplate.queryForObject(
+              "SELECT SUM(jp.amount) FROM journal_postings jp JOIN accounts ac ON ac.id = jp.account_id"
+                  + " WHERE jp.simulation_run_id = ? AND ac.institution_id = ? AND ac.account_reference = ? AND jp.direction = 'CREDIT'",
+              BigDecimal.class,
+              runId,
+              acc.institutionId(),
+              acc.accountReference());
+      assertThat(debits).isEqualByComparingTo("60.00");
+      assertThat(credits).isEqualByComparingTo("60.00");
+      assertThat(ledgerService.findAccountBalance(runId, acc, "USD").orElseThrow().settledBalance())
+          .isEqualByComparingTo(BigDecimal.ZERO);
+    }
     assertThat(ledgerService.auditRunBalances(runId).balancedAcrossAllAccounts()).isTrue();
   }
 }
