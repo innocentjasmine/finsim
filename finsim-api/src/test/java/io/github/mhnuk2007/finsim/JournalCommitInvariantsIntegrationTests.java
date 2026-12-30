@@ -1,10 +1,12 @@
 package io.github.mhnuk2007.finsim;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Instant;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -90,6 +92,62 @@ class JournalCommitInvariantsIntegrationTests {
         amount,
         cur,
         seq);
+  }
+
+  @Test
+  void balanceMayBeSuppliedByTheLastStatementAndRemainsAppendOnly() {
+    String run = "late-" + UUID.randomUUID();
+    String id = "je-" + UUID.randomUUID();
+    String debit = insertAccount(run, "bank-a", "A", "USD");
+    String credit = insertAccount(run, "bank-b", "B", "USD");
+    tx().executeWithoutResult(
+            status -> {
+              insertHeader(id, run);
+              insertPosting(id, run, debit, "DEBIT", "12", "USD", 1);
+              insertPosting(id, run, credit, "CREDIT", "11.99999999", "USD", 2);
+              insertPosting(id, run, credit, "CREDIT", "0.00000001", "USD", 3);
+            });
+    assertThat(jdbcTemplate.update("delete from journal_postings where journal_entry_id=?", id))
+        .isZero();
+    assertThat(
+            jdbcTemplate.update("update journal_entries set description='edited' where id=?", id))
+        .isZero();
+    assertThat(
+            jdbcTemplate.queryForObject(
+                "select count(*) from journal_postings where journal_entry_id=?",
+                Integer.class,
+                id))
+        .isEqualTo(3);
+  }
+
+  @Test
+  void oppositeCurrencyDeltasCannotCancelAtCommit() {
+    String run = "net-" + UUID.randomUUID();
+    String id = "je-" + UUID.randomUUID();
+    String usd = insertAccount(run, "bank-a", "A", "USD");
+    String eur = insertAccount(run, "bank-b", "B", "EUR");
+    var submitted = new AtomicBoolean();
+    assertThatThrownBy(
+            () ->
+                tx().executeWithoutResult(
+                        status -> {
+                          insertHeader(id, run);
+                          insertPosting(id, run, usd, "DEBIT", "12", "USD", 1);
+                          insertPosting(id, run, eur, "CREDIT", "12", "EUR", 2);
+                          submitted.set(true);
+                        }))
+        .hasStackTraceContaining("Unbalanced journal entry");
+    assertThat(submitted).isTrue();
+    assertThat(
+            jdbcTemplate.queryForObject(
+                "select count(*) from journal_entries where id=?", Integer.class, id))
+        .isZero();
+    assertThat(
+            jdbcTemplate.queryForObject(
+                "select count(*) from journal_postings where journal_entry_id=?",
+                Integer.class,
+                id))
+        .isZero();
   }
 
   @Test

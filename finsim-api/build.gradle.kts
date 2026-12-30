@@ -43,3 +43,4 @@ fun registerLoadTask(taskName: String, entryPoint: String) = tasks.register<Java
 
 registerLoadTask("paymentLoad", "PaymentLoad")
 registerLoadTask("faultLoad", "FaultLoad")
+registerLoadTask("lifecycleLoad", "LifecycleLoad")
