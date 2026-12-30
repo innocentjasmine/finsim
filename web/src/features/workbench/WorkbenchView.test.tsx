@@ -209,17 +209,11 @@ describe("WorkbenchView workflows", () => {
     expect(replayBtn).toBeDisabled();
   });
 
-  it("recovers a lost response by retrying the original key and handles 409 RECONCILIATION_REQUIRED without offering Resolve on a stale transfer", async () => {
+  it("recovers a completed transfer whose initial client response was lost", async () => {
     const user = userEvent.setup();
     api.createTransferWithMeta
       .mockRejectedValueOnce(new TypeError("Failed to fetch"))
-      .mockResolvedValueOnce({ transfer: completed, status: 200, replayed: true })
-      .mockRejectedValueOnce(
-        Object.assign(new Error("Transfer is UNKNOWN and must be resolved before retry."), {
-          status: 409,
-          code: "RECONCILIATION_REQUIRED",
-        }),
-      );
+      .mockResolvedValueOnce({ transfer: completed, status: 200, replayed: true });
     const { onTransferCreated } = renderWorkbench(null, "demo");
 
     await user.click(screen.getByRole("button", { name: "Send Transfer" }));
@@ -230,7 +224,6 @@ describe("WorkbenchView workflows", () => {
     const replayBtn = screen.getByRole("button", { name: "Replay original request" });
     expect(replayBtn).toBeEnabled();
 
-    // Retry recovers original completed transfer using the exact same key & payload.
     await user.click(replayBtn);
     await waitFor(() => expect(api.createTransferWithMeta).toHaveBeenCalledTimes(2));
     expect(api.createTransferWithMeta).toHaveBeenLastCalledWith(
@@ -239,21 +232,90 @@ describe("WorkbenchView workflows", () => {
       expect.objectContaining({ reference: "DEMO-001" }),
     );
     expect(onTransferCreated).toHaveBeenLastCalledWith(completed);
-
-    // Lost response for an UNKNOWN credit surfaces 409 RECONCILIATION_REQUIRED.
-    await user.click(replayBtn);
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Transfer is UNKNOWN and must be resolved before retry.",
-    );
+    expect(api.resolveTransfer).not.toHaveBeenCalled();
   });
 
-  it("clears retained replay context on network, mode, and scopeEpoch changes", async () => {
+  it("hides Resolve for a previously selected UNKNOWN transfer when a new submission hits 409 RECONCILIATION_REQUIRED with no trusted txId", async () => {
     const user = userEvent.setup();
-    api.createTransferWithMeta.mockResolvedValue({
+    const previousUnknown: TransferResponse = {
+      ...unknown,
+      transactionId: "tx-previous",
+    };
+    api.createTransferWithMeta
+      .mockRejectedValueOnce(new TypeError("Network error"))
+      .mockRejectedValueOnce(
+        Object.assign(new Error("Custom reconciliation wording"), {
+          status: 409,
+          code: "RECONCILIATION_REQUIRED",
+        }),
+      );
+    const { onTransferCreated } = renderWorkbench(previousUnknown, "demo");
+
+    // Before the new submission, Resolve is available for tx-previous.
+    expect(screen.getByRole("button", { name: "Resolve Transfer" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Send Transfer" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Network error");
+    expect(screen.queryByRole("button", { name: "Resolve Transfer" })).not.toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("no trusted transaction ID");
+
+    const firstKey = api.createTransferWithMeta.mock.calls[0]?.[1];
+    await user.click(screen.getByRole("button", { name: "Replay original request" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Custom reconciliation wording");
+    expect(api.createTransferWithMeta).toHaveBeenLastCalledWith(
+      "sandbox",
+      firstKey,
+      expect.objectContaining({ reference: "DEMO-001" }),
+    );
+    expect(screen.queryByRole("button", { name: "Resolve Transfer" })).not.toBeInTheDocument();
+    expect(api.resolveTransfer).not.toHaveBeenCalled();
+    expect(onTransferCreated).not.toHaveBeenCalled();
+  });
+
+  it("keeps changed payload under the same key as a separate 409 IDEMPOTENCY_CONFLICT exercise", async () => {
+    const user = userEvent.setup();
+    api.createTransferWithMeta.mockResolvedValueOnce({
       transfer: completed,
       status: 201,
       replayed: false,
     });
+    api.createTransfer.mockRejectedValueOnce(
+      Object.assign(new Error("Alternate conflict wording"), {
+        status: 409,
+        code: "IDEMPOTENCY_CONFLICT",
+      }),
+    );
+    renderWorkbench(null, "demo");
+
+    await user.click(screen.getByRole("button", { name: "Send Transfer" }));
+    const conflictBtn = screen.getByRole("button", { name: "Test 409 Conflict" });
+    await waitFor(() => expect(conflictBtn).toBeEnabled());
+
+    const firstKey = api.createTransferWithMeta.mock.calls[0]?.[1];
+    await user.click(conflictBtn);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Alternate conflict wording");
+    expect(api.createTransfer).toHaveBeenLastCalledWith(
+      "sandbox",
+      firstKey,
+      expect.objectContaining({ reference: "DEMO-001-CONFLICT" }),
+    );
+  });
+
+  it("clears retained replay context on network, mode, and scopeEpoch changes and drops late responses", async () => {
+    const user = userEvent.setup();
+    let resolveLate!: (result: {
+      transfer: TransferResponse;
+      status: number;
+      replayed: boolean;
+    }) => void;
+    api.createTransferWithMeta
+      .mockResolvedValueOnce({ transfer: completed, status: 201, replayed: false })
+      .mockResolvedValueOnce({ transfer: completed, status: 201, replayed: false })
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveLate = resolve;
+        }),
+      );
 
     let updateScope!: (next: {
       mode?: "demo" | "live";
@@ -284,14 +346,25 @@ describe("WorkbenchView workflows", () => {
     await user.click(screen.getByRole("button", { name: "Send Transfer" }));
     await waitFor(() => expect(replayBtn).toBeEnabled());
 
+    // scopeEpoch reset clears replay context
     act(() => updateScope({ scopeEpoch: 1 }));
     await waitFor(() => expect(replayBtn).toBeDisabled());
 
+    // networkId switch clears replay context
     await user.click(screen.getByRole("button", { name: "Send Transfer" }));
     await waitFor(() => expect(replayBtn).toBeEnabled());
-
     act(() => updateScope({ networkId: "other" }));
     await waitFor(() => expect(replayBtn).toBeDisabled());
+
+    // mode switch while request is in flight disables Replay and ignores the late response
+    await user.click(screen.getByRole("button", { name: "Send Transfer" }));
+    await waitFor(() => expect(api.createTransferWithMeta).toHaveBeenCalledTimes(3));
+    act(() => updateScope({ mode: "live" }));
+    await waitFor(() => expect(replayBtn).toBeDisabled());
+    await act(async () => {
+      resolveLate({ transfer: completed, status: 201, replayed: false });
+    });
+    expect(replayBtn).toBeDisabled();
   });
 
   it("copies finsim transfer CLI command with current form inputs", async () => {

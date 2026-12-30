@@ -73,6 +73,7 @@ export function WorkbenchView({
     body: CreateTransferRequest;
     transactionId?: string;
   } | null>(null);
+  const [hasUnresolvedSubmission, setHasUnresolvedSubmission] = useState(false);
   const [copiedCli, setCopiedCli] = useState(false);
   const cliTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [errorState, setErrorState] = useState<{ message: string; isAuthGuard: boolean } | null>(
@@ -105,6 +106,7 @@ export function WorkbenchView({
   useEffect(() => {
     setSentKeys(new Set());
     setLastSubmitted(null);
+    setHasUnresolvedSubmission(false);
     setErrorState(null);
   }, [mode, apiBaseUrl, networkId, scopeEpoch]);
 
@@ -237,6 +239,7 @@ export function WorkbenchView({
         body: vars.body,
         transactionId: tx.transactionId,
       });
+      setHasUnresolvedSubmission(false);
       setErrorState(null);
       onTransferCreated(tx);
       refreshAll();
@@ -261,6 +264,7 @@ export function WorkbenchView({
     },
     onError: (err, _vars, context) => {
       if (!context?.isSameScope()) return;
+      setHasUnresolvedSubmission(true);
       handleMutationError(err, "Transfer failed");
     },
   });
@@ -304,6 +308,7 @@ export function WorkbenchView({
       if (lastSubmitted) {
         markKeySent(lastSubmitted.idempotencyKey);
       }
+      setHasUnresolvedSubmission(false);
       setErrorState(null);
       onTransferCreated(tx);
       refreshAll();
@@ -321,6 +326,7 @@ export function WorkbenchView({
     },
     onError: (err, _vars, context) => {
       if (!context?.isSameScope()) return;
+      setHasUnresolvedSubmission(true);
       handleMutationError(err, "Replay failed");
     },
   });
@@ -919,7 +925,23 @@ export function WorkbenchView({
       </div>
 
       {/* Bottom Row: Active Transfer Trace Waterfall */}
-      {activeTransfer ? (
+      {hasUnresolvedSubmission && lastSubmitted ? (
+        <div
+          role="status"
+          className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-5 text-sm text-amber-800 dark:text-amber-200"
+        >
+          <p className="font-semibold">
+            Latest submission outcome unconfirmed (no trusted transaction ID received)
+          </p>
+          <p className="mt-1 text-xs leading-relaxed">
+            Captured key <span className="font-mono">{lastSubmitted.idempotencyKey}</span>. Resolve
+            is hidden so an unrelated previously selected transfer cannot be targeted.
+            {mode === "demo"
+              ? " Use Replay original request above to recover the outcome."
+              : " Inspect Traces or History to verify this key before retrying."}
+          </p>
+        </div>
+      ) : activeTransfer ? (
         <TraceWaterfall
           mode={mode}
           transfer={activeTransfer}
