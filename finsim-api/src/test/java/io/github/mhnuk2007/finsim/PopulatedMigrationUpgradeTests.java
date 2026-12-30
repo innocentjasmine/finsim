@@ -58,7 +58,7 @@ class PopulatedMigrationUpgradeTests {
 
   @Test
   @DisplayName(
-      "Issue #379: upgrades populated V8 database through V17 preserving keys, data, and registry continuity")
+      "Issue #379: upgrades populated V8 database through V17 preserving keys, archive, data, and registry continuity")
   void upgradesPopulatedV8DatabaseToLatest() throws Exception {
     String db = "finsim_upgrade_v8";
     createDatabase(db);
@@ -69,7 +69,6 @@ class PopulatedMigrationUpgradeTests {
                 jdbcUrlFor(db), postgres.getUsername(), postgres.getPassword());
         Statement st = conn.createStatement()) {
 
-      // Synthetic legacy row in V1 institutions table (superseded by registry_institutions in V2)
       st.execute(
           """
           INSERT INTO institutions
@@ -78,8 +77,6 @@ class PopulatedMigrationUpgradeTests {
             ('legacy-bank', 'Legacy Bank', 'BANK', 'http://legacy:9000', 'ACTIVE',
              'ACCOUNT_DEBIT,ACCOUNT_CREDIT', 'USD', 'SYNTHETIC')
           """);
-
-      // Active registry institution + capability
       st.execute(
           """
           INSERT INTO registry_institutions
@@ -92,8 +89,6 @@ class PopulatedMigrationUpgradeTests {
           INSERT INTO registry_institution_capabilities (institution_id, capability)
           VALUES ('bank-a', 'ACCOUNT_DEBIT')
           """);
-
-      // Historical transfer, trace event, and ATM withdrawal
       st.execute(
           """
           INSERT INTO transfers
@@ -121,9 +116,17 @@ class PopulatedMigrationUpgradeTests {
           """);
 
       assertThat(queryLong(st, "SELECT COUNT(*) FROM institutions")).isEqualTo(1L);
+      // Documented pre-V13 archive procedure (fails safely if archive table already exists).
+      st.execute(
+          """
+          CREATE TABLE institutions_legacy_archive AS
+          SELECT *, CURRENT_TIMESTAMP AS archived_at
+          FROM institutions
+          """);
+      assertThat(queryString(st, "SELECT id FROM institutions_legacy_archive"))
+          .isEqualTo("legacy-bank");
     }
 
-    // Upgrade remaining migrations (V9..latest) and validate checksums
     Flyway upgraded = flywayForDatabase(db, null);
     upgraded.migrate();
     assertThatCode(upgraded::validate).doesNotThrowAnyException();
@@ -133,6 +136,8 @@ class PopulatedMigrationUpgradeTests {
                 jdbcUrlFor(db), postgres.getUsername(), postgres.getPassword());
         Statement st = conn.createStatement()) {
 
+      assertThat(queryString(st, "SELECT id FROM transfers WHERE idempotency_key = 'idem-v8-001'"))
+          .isEqualTo("tx-v8-001");
       assertThat(queryString(st, "SELECT simulation_run_id FROM transfers WHERE id = 'tx-v8-001'"))
           .isEqualTo("default-run");
       assertThat(queryDecimal(st, "SELECT amount FROM transfers WHERE id = 'tx-v8-001'"))
@@ -148,7 +153,8 @@ class PopulatedMigrationUpgradeTests {
                   "SELECT simulation_run_id FROM atm_withdrawals WHERE transfer_id = 'tx-v8-001'"))
           .isEqualTo("default-run");
 
-      // V9 uniqueness allows same idempotency_key in a different run, rejects in default-run
+      // V9 uniqueness rejects duplicate in default-run with SQLSTATE 23505 on
+      // uk_transfers_run_idempotency
       assertThatThrownBy(
               () ->
                   st.execute(
@@ -161,7 +167,13 @@ class PopulatedMigrationUpgradeTests {
                         ('tx-v8-dup', 'default-run', 'sandbox', 'idem-v8-001', 'CREATED',
                          'bank-a', 'ACC-1', 'bank-b', 'ACC-2', 1.00, 'USD', 'SYNTHETIC')
                       """))
-          .isInstanceOf(SQLException.class);
+          .isInstanceOf(SQLException.class)
+          .satisfies(
+              ex -> {
+                SQLException sqlEx = (SQLException) ex;
+                assertThat(sqlEx.getSQLState()).isEqualTo("23505");
+                assertThat(sqlEx.getMessage()).contains("uk_transfers_run_idempotency");
+              });
       assertThatCode(
               () ->
                   st.execute(
@@ -177,9 +189,21 @@ class PopulatedMigrationUpgradeTests {
           .doesNotThrowAnyException();
 
       assertThat(
-              queryLong(
-                  st, "SELECT COUNT(*) FROM registry_institutions WHERE institution_id = 'bank-a'"))
-          .isEqualTo(1L);
+              queryString(
+                  st, "SELECT status FROM registry_institutions WHERE institution_id = 'bank-a'"))
+          .isEqualTo("ACTIVE");
+      assertThat(
+              queryString(
+                  st, "SELECT base_url FROM registry_institutions WHERE institution_id = 'bank-a'"))
+          .isEqualTo("http://bank-a:9001");
+      assertThat(
+              queryString(
+                  st,
+                  "SELECT capability FROM registry_institution_capabilities WHERE institution_id = 'bank-a'"))
+          .isEqualTo("ACCOUNT_DEBIT");
+      // Archived legacy row survives V13 while legacy table itself is dropped.
+      assertThat(queryString(st, "SELECT id FROM institutions_legacy_archive"))
+          .isEqualTo("legacy-bank");
       assertThat(
               queryLong(
                   st,
@@ -190,7 +214,7 @@ class PopulatedMigrationUpgradeTests {
 
   @Test
   @DisplayName(
-      "Issue #379: upgrades populated V12 database through V17 preserving ledger totals and sealing entries")
+      "Issue #379: upgrades populated V12 database through V17 preserving per-account reconciliation, archive, and sealing")
   void upgradesPopulatedV12DatabaseToLatest() throws Exception {
     String db = "finsim_upgrade_v12";
     createDatabase(db);
@@ -255,6 +279,15 @@ class PopulatedMigrationUpgradeTests {
           queryDecimal(st, "SELECT SUM(amount) FROM journal_postings WHERE direction = 'DEBIT'");
       preTotalCredits =
           queryDecimal(st, "SELECT SUM(amount) FROM journal_postings WHERE direction = 'CREDIT'");
+
+      st.execute(
+          """
+          CREATE TABLE institutions_legacy_archive AS
+          SELECT *, CURRENT_TIMESTAMP AS archived_at
+          FROM institutions
+          """);
+      assertThat(queryString(st, "SELECT id FROM institutions_legacy_archive"))
+          .isEqualTo("legacy-v12");
     }
 
     Flyway upgraded = flywayForDatabase(db, null);
@@ -277,7 +310,28 @@ class PopulatedMigrationUpgradeTests {
                   st, "SELECT SUM(amount) FROM journal_postings WHERE direction = 'CREDIT'"))
           .isEqualByComparingTo(preTotalCredits);
 
-      // V14 seals pre-upgrade committed journal_entries against later appends
+      // Exact per-account settled/reserved balances reconcile against journal postings.
+      assertThat(queryDecimal(st, "SELECT settled_balance FROM accounts WHERE id = 'acc-v12-a'"))
+          .isEqualByComparingTo("-50.00000000");
+      assertThat(queryDecimal(st, "SELECT reserved_balance FROM accounts WHERE id = 'acc-v12-a'"))
+          .isEqualByComparingTo("0.00000000");
+      assertThat(queryDecimal(st, "SELECT settled_balance FROM accounts WHERE id = 'acc-v12-b'"))
+          .isEqualByComparingTo("50.00000000");
+      assertThat(queryDecimal(st, "SELECT reserved_balance FROM accounts WHERE id = 'acc-v12-b'"))
+          .isEqualByComparingTo("0.00000000");
+      assertThat(
+              queryLong(
+                  st,
+                  """
+                  SELECT COUNT(*) FROM accounts a
+                  WHERE a.settled_balance <> COALESCE((
+                    SELECT SUM(CASE WHEN jp.direction = 'CREDIT' THEN jp.amount ELSE -jp.amount END)
+                    FROM journal_postings jp WHERE jp.account_id = a.id
+                  ), 0)
+                  """))
+          .isZero();
+
+      // V14 seals pre-upgrade committed journal_entries against later appends.
       assertThatThrownBy(
               () ->
                   st.execute(
@@ -292,9 +346,15 @@ class PopulatedMigrationUpgradeTests {
           .hasMessageContaining("finalized journal entry");
 
       assertThat(
-              queryLong(
-                  st, "SELECT COUNT(*) FROM registry_institutions WHERE institution_id = 'bank-a'"))
-          .isEqualTo(1L);
+              queryString(
+                  st, "SELECT status FROM registry_institutions WHERE institution_id = 'bank-a'"))
+          .isEqualTo("ACTIVE");
+      assertThat(
+              queryString(
+                  st, "SELECT base_url FROM registry_institutions WHERE institution_id = 'bank-a'"))
+          .isEqualTo("http://bank-a:9001");
+      assertThat(queryString(st, "SELECT id FROM institutions_legacy_archive"))
+          .isEqualTo("legacy-v12");
       assertThat(
               queryLong(
                   st,

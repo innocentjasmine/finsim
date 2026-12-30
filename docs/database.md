@@ -371,19 +371,23 @@ You can run the full API application against an ephemeral Testcontainers databas
 This starts the Spring Boot application on `http://localhost:8080` backed by a temporary Testcontainers PostgreSQL 17 instance.
 
 ### Pre-V13 Legacy `institutions` Preflight & Archive Procedure
-`V13__drop_legacy_institutions.sql` drops the unused `institutions` table from `V1__baseline.sql` (superseded by `registry_institutions` in `V2__registry.sql`). Before upgrading a deployed database from `V12` or earlier to `V13+`, check for any rows and archive them if non-empty:
+`V13__drop_legacy_institutions.sql` drops the unused `institutions` table from `V1__baseline.sql` (superseded by `registry_institutions` in `V2__registry.sql`). Before upgrading a deployed database from `V12` or earlier to `V13+`, pause writes to the database, check for any legacy rows, and archive them into a **new** table (omitting `IF NOT EXISTS` so a stale archive from an earlier attempt fails safely instead of silently skipping the copy):
 
 ```sql
--- 1. Preflight check: verify whether legacy rows exist.
+-- 1. With writes paused, check whether legacy rows exist.
 SELECT COUNT(*) FROM institutions;
 
--- 2. If non-zero, archive to an isolated snapshot table before running V13.
-CREATE TABLE IF NOT EXISTS institutions_legacy_archive AS
+-- 2. If non-zero, archive to a fresh snapshot table (fails if the table already exists).
+--    Use a unique suffix (e.g. institutions_legacy_archive_20261230) when re-running.
+CREATE TABLE institutions_legacy_archive AS
 SELECT *, CURRENT_TIMESTAMP AS archived_at
 FROM institutions;
 
--- 3. Confirm registry_institutions holds all active participants before proceeding.
-SELECT institution_id, status FROM registry_institutions ORDER BY institution_id;
+-- 3. Verify archived row count and legacy identities match before running V13.
+SELECT id, name, status FROM institutions_legacy_archive ORDER BY id;
+
+-- 4. Confirm registry_institutions holds all active participants before proceeding.
+SELECT institution_id, status, base_url FROM registry_institutions ORDER BY institution_id;
 ```
 
-Do not rewrite or edit already-applied Flyway migrations; run the upgrade forward so Flyway checksums remain intact. `PopulatedMigrationUpgradeTests` verifies both `V8 -> current` and `V12 -> current` populated upgrades against PostgreSQL 17.
+Do not rewrite or edit already-applied Flyway migrations; run the upgrade forward so Flyway checksums remain intact. `PopulatedMigrationUpgradeTests` verifies both `V8 -> current` and `V12 -> current` populated upgrades against PostgreSQL 17, including the archive step surviving `V13`.
