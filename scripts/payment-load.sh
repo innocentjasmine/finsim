@@ -6,7 +6,13 @@ case ${1:-baseline} in
   smoke) export LOAD_SAMPLES=32 LOAD_REPEATS=1 ;;
   baseline) export LOAD_SAMPLES=128 LOAD_REPEATS=3 ;;
   full) export LOAD_SAMPLES=1024 LOAD_REPEATS=3 ;;
-  *) echo "Usage: $0 [smoke|baseline|full]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [smoke|baseline|full] [payments|faults]" >&2; exit 2 ;;
+esac
+
+case ${2:-payments} in
+  payments) task=paymentLoad; suite=payment-load ;;
+  faults) task=faultLoad; suite=fault-load ;;
+  *) echo "Expected payments or faults" >&2; exit 2 ;;
 esac
 
 bin=${PG_BIN:-$(pg_config --bindir)}
@@ -30,8 +36,10 @@ printf '%s\n' "$LOAD_PASSWORD" > "$tmp/password"
 
 export LOAD_REVISION
 LOAD_REVISION=$(git rev-parse HEAD)
-export LOAD_DIR="$PWD/finsim-api/build/payment-load/${1:-baseline}"
+export LOAD_DIR="$PWD/finsim-api/build/$suite/${1:-baseline}"
 mkdir -p "$LOAD_DIR"
 rm -f "$LOAD_DIR/summary.json"
-./gradlew :finsim-api:paymentLoad
-python3 scripts/payment-load-report.py "$LOAD_DIR"
+./gradlew ":finsim-api:$task"
+if [[ "$task" == paymentLoad ]]; then
+  python3 scripts/payment-load-report.py "$LOAD_DIR"
+fi
