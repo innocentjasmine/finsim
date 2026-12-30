@@ -1543,6 +1543,17 @@ export const demoEngine = {
     state.prngs.clear();
   },
 
+  createTransferWithStatus(
+    networkId: string,
+    idempotencyKey: string,
+    req: CreateTransferRequest,
+  ): { transfer: TransferResponse; replayed: boolean; status: 200 | 201 } {
+    const prev = state.idempotencyIndex.get(idempotencyKey);
+    const transfer = this.createTransfer(networkId, idempotencyKey, req);
+    const replayed = Boolean(prev && prev.transactionId === transfer.transactionId);
+    return { transfer, replayed, status: replayed ? 200 : 201 };
+  },
+
   createTransfer(
     networkId: string,
     idempotencyKey: string,

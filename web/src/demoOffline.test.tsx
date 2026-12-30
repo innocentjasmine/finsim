@@ -48,7 +48,6 @@ const addBankC = () =>
 /** One row for each mutation of the Cockpit: how to get there online, and the click that starts it. */
 const CHANGES: [string, () => Promise<void>, string | RegExp][] = [
   ["a transfer", () => open("workbench"), "Send Transfer"],
-  ["a replay", () => open("workbench"), "Replay Key"],
   [
     "a resolution in the Workbench",
     async () => {
@@ -147,6 +146,28 @@ describe("Demo changes without a connection (#503)", () => {
     await click("Reset");
     expect(demoState()).toEqual(fresh);
 
+    await connection("online");
+    await wait(1_000);
+    expect(demoState()).toEqual(fresh);
+  });
+
+  it("applies a replay offline without changing balances, and drops it on Reset", async () => {
+    await open("workbench");
+    expect(button("Replay original request")).toBeDisabled();
+    await click("Send Transfer");
+    const afterSend = demoState();
+    await connection("offline");
+
+    await click("Replay original request");
+    expect(demoState()).toEqual(afterSend);
+
+    await connection("online");
+    await wait(1_000);
+    expect(demoState()).toEqual(afterSend);
+
+    await connection("offline");
+    await click("Replay original request", 45);
+    await click("Reset");
     await connection("online");
     await wait(1_000);
     expect(demoState()).toEqual(fresh);

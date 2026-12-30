@@ -21,6 +21,12 @@ import type {
 export const API_BASE_STORAGE_KEY = "finsim.apiBaseUrl";
 export const OPERATOR_TOKEN_STORAGE_KEY = "finsim.operatorToken";
 
+export interface CreateTransferResult {
+  transfer: TransferResponse;
+  status: number;
+  replayed: boolean;
+}
+
 let inMemoryOperatorToken = "";
 // Holds an API base URL whose browser storage write failed; lost on page refresh by design.
 let sessionOnlyApiBaseUrl: string | null = null;
@@ -177,7 +183,10 @@ export function createFinSimApi(
     return `${apiBase}${path}`;
   }
 
-  async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+  async function requestJsonWithStatus<T>(
+    path: string,
+    init?: RequestInit,
+  ): Promise<{ data: T; status: number }> {
     const method = (init?.method ?? "GET").toUpperCase();
     const authHeaders: Record<string, string> =
       !isDemo && operatorToken
@@ -201,7 +210,7 @@ export function createFinSimApi(
           hasToken: Boolean(operatorToken),
         });
       }
-      return undefined as T;
+      return { data: undefined as T, status: 204 };
     }
 
     const text = await res.text();
@@ -240,7 +249,12 @@ export function createFinSimApi(
         hasToken: Boolean(operatorToken),
       });
     }
-    return data as T;
+    return { data: data as T, status: res.status };
+  }
+
+  async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+    const result = await requestJsonWithStatus<T>(path, init);
+    return result.data;
   }
 
   return {
@@ -327,6 +341,27 @@ export function createFinSimApi(
         : requestJson<void>("/api/v1/faults", {
             method: "DELETE",
           });
+    },
+
+    createTransferWithMeta(
+      networkId: string,
+      idempotencyKey: string,
+      body: CreateTransferRequest,
+    ): Promise<CreateTransferResult> {
+      return isDemo
+        ? wrapDemoChange(() => demoEngine.createTransferWithStatus(networkId, idempotencyKey, body))
+        : requestJsonWithStatus<TransferResponse>(
+            `/api/v1/networks/${encodeURIComponent(networkId)}/transfers`,
+            {
+              method: "POST",
+              headers: { "Idempotency-Key": idempotencyKey },
+              body: JSON.stringify(body),
+            },
+          ).then(({ data, status }) => ({
+            transfer: data,
+            status,
+            replayed: status === 200,
+          }));
     },
 
     createTransfer(

@@ -123,23 +123,23 @@ describe("demoEngine (ADR 0001 invariants & Presets)", () => {
   });
 
   it("replay key: returns 200 OK on COMPLETED transfer with same idempotency key", () => {
-    const tx1 = demoEngine.createTransfer("sandbox", "key-replay-ok", {
+    const req = {
       from: { institutionId: "bank-a", accountReference: "ACC-1" },
       to: { institutionId: "bank-b", accountReference: "ACC-2" },
       money: { amount: "100.00", currency: "USD" },
       reference: "REPLAY-OK",
-    });
-    expect(tx1.state).toBe("COMPLETED");
+    };
+    const first = demoEngine.createTransferWithStatus("sandbox", "key-replay-ok", req);
+    expect(first.transfer.state).toBe("COMPLETED");
+    expect(first.status).toBe(201);
+    expect(first.replayed).toBe(false);
 
-    // Replay with identical key and body returns original transfer
-    const tx2 = demoEngine.createTransfer("sandbox", "key-replay-ok", {
-      from: { institutionId: "bank-a", accountReference: "ACC-1" },
-      to: { institutionId: "bank-b", accountReference: "ACC-2" },
-      money: { amount: "100.00", currency: "USD" },
-      reference: "REPLAY-OK",
-    });
-    expect(tx2.transactionId).toBe(tx1.transactionId);
-    expect(tx2.state).toBe("COMPLETED");
+    // Replay with identical key and body returns original transfer with 200 / replayed=true
+    const second = demoEngine.createTransferWithStatus("sandbox", "key-replay-ok", req);
+    expect(second.transfer.transactionId).toBe(first.transfer.transactionId);
+    expect(second.transfer.state).toBe("COMPLETED");
+    expect(second.status).toBe(200);
+    expect(second.replayed).toBe(true);
   });
 
   it("api client: checkHealth returns true in demo mode", async () => {

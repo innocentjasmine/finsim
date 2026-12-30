@@ -136,7 +136,7 @@ describe("WorkbenchView workflows", () => {
     expect(onTransferCreated).toHaveBeenLastCalledWith(completed);
   });
 
-  it("renders idempotency replay and enables Test 409 Conflict only after sending the active key", async () => {
+  it("disables Replay original request before Send and replays the original key and payload after edits", async () => {
     const user = userEvent.setup();
     api.createTransfer
       .mockResolvedValueOnce(completed)
@@ -144,19 +144,33 @@ describe("WorkbenchView workflows", () => {
       .mockRejectedValueOnce(new Error("409 IDEMPOTENCY_CONFLICT"));
     renderWorkbench();
 
+    const replayBtn = screen.getByRole("button", { name: "Replay original request" });
     const conflictBtn = screen.getByRole("button", { name: "Test 409 Conflict" });
+    expect(replayBtn).toBeDisabled();
     expect(conflictBtn).toBeDisabled();
 
     await user.click(screen.getByRole("button", { name: "Send Transfer" }));
     await waitFor(() => expect(conflictBtn).toBeEnabled());
+    expect(replayBtn).toBeEnabled();
 
     const firstKey = api.createTransfer.mock.calls[0]?.[1];
-    await user.click(screen.getByRole("button", { name: "Replay Key" }));
+    // Edit form fields after first send: Replay must still submit the original payload & key.
+    const amountInput = screen.getByDisplayValue("100.00");
+    await user.clear(amountInput);
+    await user.type(amountInput, "250.00");
+    const refInput = screen.getByDisplayValue("DEMO-001");
+    await user.clear(refInput);
+    await user.type(refInput, "EDITED-REF");
+
+    await user.click(replayBtn);
     await waitFor(() => expect(api.createTransfer).toHaveBeenCalledTimes(2));
     expect(api.createTransfer).toHaveBeenLastCalledWith(
       "sandbox",
       firstKey,
-      expect.objectContaining({ reference: "DEMO-001" }),
+      expect.objectContaining({
+        reference: "DEMO-001",
+        money: expect.objectContaining({ amount: "100.00" }),
+      }),
     );
 
     await user.click(conflictBtn);
@@ -165,7 +179,7 @@ describe("WorkbenchView workflows", () => {
     expect(api.createTransfer).toHaveBeenLastCalledWith(
       "sandbox",
       firstKey,
-      expect.objectContaining({ reference: "DEMO-001-CONFLICT" }),
+      expect.objectContaining({ reference: "EDITED-REF-CONFLICT" }),
     );
   });
 

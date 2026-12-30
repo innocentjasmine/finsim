@@ -434,4 +434,52 @@ describe("operator bearer token & Read-Only guard integration (#214)", () => {
       },
     ]);
   });
+
+  it("preserves HTTP 201 creation vs 200 replay status in createTransferWithMeta", async () => {
+    const payload = {
+      transactionId: "tx-meta-1",
+      state: "COMPLETED",
+      from: { institutionId: "bank-a", accountReference: "ACC-1" },
+      to: { institutionId: "bank-b", accountReference: "ACC-2" },
+      money: { amount: "25.00", currency: "USD" },
+      reference: "META-1",
+      stageHistory: [],
+      provenance: "SYNTHETIC",
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify(payload), {
+            status: 201,
+            headers: { "Content-Type": "application/json" },
+          }),
+        )
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify(payload), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
+        ),
+    );
+
+    const api = createFinSimApi("live", "https://finsim.example.com");
+    const req = {
+      from: { institutionId: "bank-a", accountReference: "ACC-1" },
+      to: { institutionId: "bank-b", accountReference: "ACC-2" },
+      money: { amount: "25.00", currency: "USD" },
+      reference: "META-1",
+    };
+
+    const created = await api.createTransferWithMeta("sandbox", "meta-key-01", req);
+    expect(created.status).toBe(201);
+    expect(created.replayed).toBe(false);
+    expect(created.transfer.transactionId).toBe("tx-meta-1");
+
+    const replayed = await api.createTransferWithMeta("sandbox", "meta-key-01", req);
+    expect(replayed.status).toBe(200);
+    expect(replayed.replayed).toBe(true);
+    expect(replayed.transfer.transactionId).toBe("tx-meta-1");
+  });
 });
