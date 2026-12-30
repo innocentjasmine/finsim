@@ -19,6 +19,7 @@ const { api, showToast } = vi.hoisted(() => ({
     listNetworks: vi.fn(),
     getNetworkDirectory: vi.fn(),
     registerInstitution: vi.fn(),
+    addNetworkMember: vi.fn(),
     resolveTransfer: vi.fn(),
     getTrace: vi.fn(),
     listTransfers: vi.fn(),
@@ -138,6 +139,22 @@ describe("Cockpit fault, trace, and network regressions", () => {
       ),
     );
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps a registered institution in the picker when the auto-join fails", async () => {
+    const created = { id: "bank-c", name: "Bank C" };
+    api.listInstitutions.mockResolvedValueOnce([]);
+    api.listInstitutions.mockResolvedValue([created]);
+    api.registerInstitution.mockResolvedValueOnce(created);
+    api.addNetworkMember.mockRejectedValueOnce(new Error("join conflict"));
+    const view = renderWithProviders(<NetworkView mode="live" networkId="sandbox" />);
+    await screen.findByText("Base URL");
+    fireEvent.click(screen.getByRole("button", { name: "Register Institution" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("join conflict");
+    await waitFor(() => {
+      const picker = view.container.querySelector("#existing-member-id");
+      expect(picker?.textContent ?? "").toContain("bank-c (Bank C)");
+    });
   });
 
   it("disables cURL copy in Demo Mode and reports Live Mode clipboard failures", async () => {

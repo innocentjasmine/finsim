@@ -37,7 +37,7 @@ public class FaultEvaluator {
   }
 
   /**
-   * Evaluates the first active matching rule for the given target institution across all stages.
+   * With no call stage, only rules without a stage filter are eligible.
    *
    * @param rules the configured active rules to evaluate
    * @param targetInstitution the destination institution slug
@@ -48,7 +48,8 @@ public class FaultEvaluator {
   }
 
   /**
-   * Evaluates the first active matching rule for the given target institution and workflow stage.
+   * Visits eligible rules in caller-supplied order. A probability miss falls through, and the first
+   * trigger wins without advancing any later stream.
    *
    * @param rules the configured active rules to evaluate
    * @param targetInstitution the destination institution slug
@@ -144,6 +145,11 @@ public class FaultEvaluator {
       Objects.requireNonNull(prngStates, "prngStates must not be null");
       prngStates = Collections.unmodifiableMap(new LinkedHashMap<>(prngStates));
     }
+  }
+
+  /** Capture an implicit seed even when a snapshot precedes the first eligible call. */
+  public synchronized void initializeUnseededPrng(String faultId) {
+    prngs.computeIfAbsent(faultId, ignored -> new DeterministicRandom(null));
   }
 
   public synchronized void resetPrng(String faultId) {

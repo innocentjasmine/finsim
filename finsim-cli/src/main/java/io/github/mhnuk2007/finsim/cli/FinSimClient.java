@@ -2,6 +2,7 @@ package io.github.mhnuk2007.finsim.cli;
 
 import java.io.IOException;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpRequest.BodyPublishers;
@@ -26,13 +27,34 @@ final class FinSimClient {
 
   private final HttpClient http = HttpClient.newHttpClient();
   private final String baseUrl;
+  private final String adminToken;
 
   FinSimClient(String baseUrl) {
+    this(baseUrl, null);
+  }
+
+  FinSimClient(String baseUrl, String adminToken) {
     this.baseUrl = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
+    this.adminToken = adminToken == null || adminToken.isBlank() ? null : adminToken.trim();
+  }
+
+  private HttpRequest.Builder requestBuilder(String path) {
+    HttpRequest.Builder builder =
+        HttpRequest.newBuilder(resolveUri(path))
+            .timeout(Duration.ofSeconds(10))
+            .header("Accept", "application/json");
+    if (adminToken != null) {
+      builder.header("Authorization", "Bearer " + adminToken);
+    }
+    return builder;
   }
 
   String baseUrl() {
     return baseUrl;
+  }
+
+  static String encodeQueryValue(String value) {
+    return URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20");
   }
 
   static String encodePathSegment(String segment) {
@@ -80,12 +102,7 @@ final class FinSimClient {
   }
 
   Response get(String path) throws IOException, InterruptedException {
-    HttpRequest request =
-        HttpRequest.newBuilder(resolveUri(path))
-            .timeout(Duration.ofSeconds(10))
-            .header("Accept", "application/json")
-            .GET()
-            .build();
+    HttpRequest request = requestBuilder(path).GET().build();
     return send(request);
   }
 
@@ -95,11 +112,7 @@ final class FinSimClient {
 
   Response post(String path, String json, String idempotencyKey)
       throws IOException, InterruptedException {
-    HttpRequest.Builder builder =
-        HttpRequest.newBuilder(resolveUri(path))
-            .timeout(Duration.ofSeconds(10))
-            .header("Content-Type", "application/json")
-            .header("Accept", "application/json");
+    HttpRequest.Builder builder = requestBuilder(path).header("Content-Type", "application/json");
 
     if (idempotencyKey != null && !idempotencyKey.isBlank()) {
       builder.header("Idempotency-Key", idempotencyKey);
@@ -118,22 +131,15 @@ final class FinSimClient {
 
   Response patch(String path, String json) throws IOException, InterruptedException {
     HttpRequest request =
-        HttpRequest.newBuilder(resolveUri(path))
-            .timeout(Duration.ofSeconds(10))
+        requestBuilder(path)
             .header("Content-Type", "application/json")
-            .header("Accept", "application/json")
             .method("PATCH", BodyPublishers.ofString(json))
             .build();
     return send(request);
   }
 
   Response delete(String path) throws IOException, InterruptedException {
-    HttpRequest request =
-        HttpRequest.newBuilder(resolveUri(path))
-            .timeout(Duration.ofSeconds(10))
-            .header("Accept", "application/json")
-            .DELETE()
-            .build();
+    HttpRequest request = requestBuilder(path).DELETE().build();
     return send(request);
   }
 

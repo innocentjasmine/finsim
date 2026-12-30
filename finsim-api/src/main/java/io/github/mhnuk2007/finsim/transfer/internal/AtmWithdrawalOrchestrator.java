@@ -15,6 +15,7 @@ import io.github.mhnuk2007.finsim.core.TransferState;
 import io.github.mhnuk2007.finsim.faults.FaultService;
 import io.github.mhnuk2007.finsim.ledger.LedgerDtos.PostJournalCommand;
 import io.github.mhnuk2007.finsim.ledger.LedgerDtos.PostingLine;
+import io.github.mhnuk2007.finsim.ledger.LedgerExceptions.InsufficientAvailableBalanceException;
 import io.github.mhnuk2007.finsim.ledger.LedgerService;
 import io.github.mhnuk2007.finsim.registry.Capability;
 import io.github.mhnuk2007.finsim.registry.Institution;
@@ -201,6 +202,26 @@ public class AtmWithdrawalOrchestrator {
           ex.getMessage());
     }
 
+    // Protect active authorization holds on customer accounts before external debit dispatch.
+    if (ledgerService != null) {
+      try {
+        ledgerService.assertHoldSafeForDebit(
+            SimulationRunContext.resolveRunId(runContext), from, money);
+      } catch (InsufficientAvailableBalanceException ex) {
+        return createAndReject(
+            transactionId,
+            networkId,
+            idempotencyKey,
+            from,
+            atmAccount,
+            money,
+            request.reference(),
+            ReasonCode.AM04.code(),
+            Emitter.FINSIM,
+            ex.getMessage());
+      }
+    }
+
     Instant now = clock.instant();
     Transfer transfer =
         Transfer.create(
@@ -214,7 +235,6 @@ public class AtmWithdrawalOrchestrator {
             now);
     transfer.accept("accepted", clock.instant());
     transfer.startProcessing("WITHDRAWAL_REQUESTED", clock.instant());
-    persistTransfer(transfer);
 
     AtmWithdrawalEntity withdrawal =
         AtmWithdrawalEntity.initiate(
@@ -224,7 +244,7 @@ public class AtmWithdrawalOrchestrator {
             money.amount(),
             money.currency(),
             now);
-    withdrawalRepository.save(withdrawal);
+    persistenceHelper.persistWithdrawal(transfer, withdrawal);
 
     if (traceRecorder != null) {
       traceRecorder.recordStage(transactionId, "WITHDRAWAL_REQUESTED", now);
@@ -475,6 +495,19 @@ public class AtmWithdrawalOrchestrator {
     AtmDispenseResponsePayload payload = atmStatusOpt.get();
     DispenseConservation validated;
     try {
+      if (!transfer.getId().equals(payload.transactionId())) {
+        throw new IllegalArgumentException(
+            "ATM dispense status transactionId '%s' does not match withdrawal '%s'"
+                .formatted(payload.transactionId(), transfer.getId()));
+      }
+      if (!withdrawal.getTerminalId().equals(payload.terminalId())) {
+        throw new IllegalArgumentException(
+            "ATM dispense status terminalId '%s' does not match withdrawal terminal '%s'"
+                .formatted(payload.terminalId(), withdrawal.getTerminalId()));
+      }
+      if (!"SYNTHETIC".equals(payload.provenance())) {
+        throw new IllegalArgumentException("ATM dispense status requires SYNTHETIC provenance");
+      }
       AtmDispenseStatus parsedStatus =
           AtmDispenseStatus.valueOf(payload.status().trim().toUpperCase());
       validated =
@@ -484,6 +517,11 @@ public class AtmWithdrawalOrchestrator {
               payload.unfulfilledAmount(),
               payload.currency(),
               parsedStatus);
+      if (validated.requestedAmount().compareTo(withdrawal.getRequestedAmount()) != 0
+          || !validated.currency().equals(withdrawal.getCurrency())) {
+        throw new IllegalArgumentException(
+            "ATM dispense status requested amount/currency disagrees with original withdrawal");
+      }
     } catch (Exception ex) {
       withdrawal.markConflictingOutcome(ReasonCode.ATM_CONFLICTING_OUTCOME.code(), clock.instant());
       withdrawalRepository.save(withdrawal);
@@ -624,6 +662,25 @@ public class AtmWithdrawalOrchestrator {
     }
 
     if (transfer.getState() != TransferState.UNKNOWN) {
+      return withdrawal;
+    }
+    if (transfer.getPendingAction() != PendingAction.QUERY_DISPENSE) {
+      // Out-of-order notice before debit confirmation and an outstanding dispense request:
+      // keep diagnostic trace without compensating, moving cash, or terminating the withdrawal.
+      if (traceRecorder != null) {
+        traceRecorder.recordStage(
+            transfer.getId(), "DISPENSE_CONFIRMATION_OUT_OF_ORDER", clock.instant());
+      }
+      transfer.recordStage(
+          "DISPENSE_CONFIRMATION_OUT_OF_ORDER",
+          StageOutcome.UNKNOWN,
+          "Ignored out-of-order confirmation (%s dispensed=%s) while pendingAction=%s (debit/dispense not yet confirmed)"
+              .formatted(
+                  validated.status().name(),
+                  validated.dispensedAmount().toPlainString(),
+                  transfer.getPendingAction().name()),
+          clock.instant());
+      persistTransfer(transfer);
       return withdrawal;
     }
     Institution fromInst = registry.institution(transfer.getFrom().institutionId());
@@ -1048,11 +1105,57 @@ public class AtmWithdrawalOrchestrator {
           throw new IllegalStateException("Simulated timeout querying ATM status");
         } else if (decision.faultType() == FaultType.DELAY && decision.delayMs() > 0) {
           sleepQuietly(decision.delayMs());
+        } else if (decision.faultType() == FaultType.DUPLICATE_DELIVERY) {
+          long firstStart = System.currentTimeMillis();
+          Instant firstCallAt = clock.instant();
+          Optional<AtmDispenseResponsePayload> firstResult;
+          try {
+            firstResult =
+                participantClient.queryAtmDispenseStatus(atmInst.baseUrl(), transactionId);
+          } catch (RuntimeException ex) {
+            if (traceRecorder != null) {
+              traceRecorder.recordOutboundCall(
+                  transactionId,
+                  "query_dispense",
+                  atmInst.id(),
+                  Map.of("transactionId", transactionId),
+                  Map.of("error", String.valueOf(ex.getMessage())),
+                  System.currentTimeMillis() - firstStart,
+                  firstCallAt);
+            }
+            throw ex;
+          }
+          if (traceRecorder != null) {
+            traceRecorder.recordOutboundCall(
+                transactionId,
+                "query_dispense",
+                atmInst.id(),
+                Map.of("transactionId", transactionId),
+                firstResult.orElse(null),
+                System.currentTimeMillis() - firstStart,
+                firstCallAt);
+          }
+          start = System.currentTimeMillis();
+          callAt = clock.instant();
         }
       }
     }
-    Optional<AtmDispenseResponsePayload> result =
-        participantClient.queryAtmDispenseStatus(atmInst.baseUrl(), transactionId);
+    Optional<AtmDispenseResponsePayload> result;
+    try {
+      result = participantClient.queryAtmDispenseStatus(atmInst.baseUrl(), transactionId);
+    } catch (RuntimeException ex) {
+      if (traceRecorder != null) {
+        traceRecorder.recordOutboundCall(
+            transactionId,
+            "query_dispense",
+            atmInst.id(),
+            Map.of("transactionId", transactionId),
+            Map.of("error", String.valueOf(ex.getMessage())),
+            System.currentTimeMillis() - start,
+            callAt);
+      }
+      throw ex;
+    }
     if (traceRecorder != null) {
       traceRecorder.recordOutboundCall(
           transactionId,
@@ -1222,7 +1325,6 @@ public class AtmWithdrawalOrchestrator {
     Transfer transfer =
         Transfer.create(transactionId, networkId, idempotencyKey, from, to, money, reference, now);
     transfer.reject("validate_routing", reasonCode, emitter, details, now);
-    persistTransfer(transfer);
 
     AtmWithdrawalEntity withdrawal =
         AtmWithdrawalEntity.initiate(
@@ -1233,7 +1335,7 @@ public class AtmWithdrawalOrchestrator {
             money.currency(),
             now);
     withdrawal.updateHardwareState("NOT_ATTEMPTED", reasonCode, now);
-    withdrawalRepository.save(withdrawal);
+    persistenceHelper.persistWithdrawal(transfer, withdrawal);
 
     if (traceRecorder != null) {
       traceRecorder.recordStage(transactionId, "WITHDRAWAL_REQUESTED", now);

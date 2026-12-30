@@ -114,13 +114,13 @@ Snapshots persist metadata and serializable participant state in a `simulation_s
 
 - Snapshot ID, name, description and creation metadata, and the source `simulationRunId`.
 - Participant IDs and state versions.
-- Per-rule PRNG state (`Map<faultId, { seed, drawIndex }>`) matching `FaultEvaluator`'s per-fault-ID `DeterministicRandom` map, plus any scenario-level or ATM-simulator PRNG `{ seed, drawIndex }` entries.
+- Per-rule PRNG state keyed by fault ID, plus any participating scenario-level or ATM-simulator PRNG state.
 - Fault rules and their remaining `times` counters (`remainingCount`).
 - Ledger watermark and per-account **settled and reserved** balances.
 - Virtual clock state and the application `bootId`.
 - A content checksum.
 
-Because `DeterministicRandom` currently wraps `java.util.Random` without exposing an internal draw counter or seed state, implementation will add draw-index tracking to `DeterministicRandom` and verify exact sequence reproduction from `(seed, drawIndex)`.
+**D5 clarification for review ([#321](https://github.com/mhnuk2007/finsim/issues/321)).** The original seed and draw count identify a position only for the evaluator's historical double-only stream. Bounded integer calls can consume a variable number of generator steps. Capture the exact Java cursor in version 2 of the evaluator state and [persisted payload](../database.md#simulation_snapshots). Accept untagged seed/count pairs only under schema 1 and interpret each draw as a double. Reject ambiguous shapes or unsupported versions before mutating live state. This preserves the existing seed sequences and boot boundary.
 
 **Virtual clock limitation.** Scheduled callbacks are in-memory `Runnable` instances and cannot be serialized safely. Clock snapshots are therefore restorable only within the same application boot. Restoring a snapshot from a previous boot fails with `SNAPSHOT_INCOMPATIBLE`. FinSim must not silently restore a partial clock. The limitation must be stated in the API documentation, user documentation and Cockpit wherever snapshots are created or restored. Rehydratable, data-described scheduled events may be proposed in a future ADR.
 
@@ -189,7 +189,7 @@ Two earlier questions are decided above: lifecycle status is persisted for diagn
 
 ## Verification
 
-- **Unit tests:** Snapshot capture includes every participant. Participant versions are checked. A preparation failure aborts without changing live state. In-memory commits happen only after the database commit. Abort is exercised. Old-run responses cannot mutate the active run. Lock order is respected. A mismatched `bootId` is rejected. Per-rule PRNG sequences reproduce from `(seed, drawIndex)`. Fault counters restore correctly.
+- **Unit tests:** Snapshot capture includes every participant. Participant versions are checked. A preparation failure aborts without changing live state. In-memory commits happen only after the database commit. Abort is exercised. Old-run responses cannot mutate the active run. Lock order is respected. A mismatched `bootId` is rejected. Per-rule PRNG sequences reproduce after mixed calls and repeated snapshots. Legacy seed/count fixtures reproduce double-only streams. Fault counters restore correctly.
 - **Failure injection:** Failure at validation, at preparation, in the database transaction (the new run and pointer roll back), and after the database commit (`FAILED_RESTORE`, mutations rejected, recovery by reset). Startup with a stale active run, with an interrupted restore, and with baseline initialization failing.
 - **Integration (PostgreSQL via Testcontainers):** Run-scoped uniqueness, append-only history across reset and restore, balanced opening entries per currency, pointer update atomic with run creation, current-state queries scoped to the active run, historical records reachable by run ID, serialized concurrent lifecycle operations, advisory locking, the `control-enabled` guard and error mappings, and OpenAPI plus `ErrorCodeContractTest` consistency.
 - **Scenario and property tests:** At least 50 randomized scenarios in one Testcontainers lifecycle with no state leakage. Equivalent seeds and restored states give equal results. Balance invariants hold for every run. Restore never modifies historical ledger rows. Repeated reset and restore produce no identifier collisions.

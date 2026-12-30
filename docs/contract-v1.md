@@ -34,6 +34,7 @@ FinSim never reads or writes your database. It only knows what your institution 
 | `POST /api/v1/networks/{networkId}/atm/withdrawals` | Start an ATM withdrawal (`DEBIT` + `CASH_DISPENSE` + compensating `CREDIT`) |
 | `GET /api/v1/atm/withdrawals/{transactionId}` | Inspect ATM hardware state, dispensed/unfulfilled amounts, and adjustment link |
 | `POST /api/v1/atm/withdrawals/{transactionId}/confirmations` | Deliver an ATM dispense confirmation notification (detects conflicts with `409 ATM_CONFLICTING_OUTCOME`) |
+| `GET /api/v1/transfers` | Paginated transfer history for the active or specified simulation run with network, state, and institution filters ([ADR 0008](adr/0008-paginated-transfer-history-api.md)) |
 | `GET /api/v1/transfers/{transactionId}` | State and stage history |
 | `GET /api/v1/transfers/{transactionId}/trace` | Recorded stages, calls and faults ([trace limitations](known-limitations.md)) |
 | `POST /api/v1/transfers/{transactionId}/resolve` | Resolve an `UNKNOWN` transfer (supports both bank transfers per [ADR 0001](adr/0001-resolving-unknown-transfers.md) and ATM withdrawals per [ADR 0002](adr/0002-atm-participant-and-partial-dispense.md)) |
@@ -61,13 +62,23 @@ FinSim never reads or writes your database. It only knows what your institution 
 
 [Simulation controls](architecture/simulation-lifecycle.md) can be disabled on hosted servers. [Card holds](architecture/authorizations.md) are managed by the platform. Refunds use a separate transfer referencing a capture. For optional participant extensions and proposed routes see the [catalogue](api-catalogue.md).
 
+## Overlapping fault rules
+
+FinSim evaluates active rules in registration order. **The first rule that triggers wins.** A more specific stage never jumps the queue. For example, register a one-use delay for all stages on `bank-a`, then a timeout for `DEBIT_SOURCE` on the same bank. With probability 1, the first debit is delayed and the next debit times out.
+
+- Match the institution ID case-insensitively. Targets are literal, so `*` cannot match every bank.
+- An omitted stage matches all stages. A call without a stage can match only an unrestricted rule. Stage names are case-insensitive. `DEBIT` includes `DEBIT_SOURCE`, `CREDIT` includes `CREDIT_DESTINATION`, `RESOLVE_CREDIT` and `COMPENSATE_UNFULFILLED`, and `REVERSAL` includes `RESOLVE_REVERSAL`. Concrete stages match only themselves.
+- Skip exhausted and nonmatching rules. Probabilities 0 and 1 require no random draw. Each eligible intermediate probability consumes one draw from that rule's stream. A miss continues to the next rule. Only the winner consumes one finite `times` count. Later rules keep their counts and random positions.
+- `GET /api/v1/faults` lists active rules in evaluation order. Each POST appends a new rule with a server-generated ID. Delete and re-register to replace a rule at the end. Concurrent registrations follow database sequence allocation, with ascending rule ID breaking ties. Equal creation timestamps do not override this order.
+- A [snapshot restore](architecture/simulation-lifecycle.md#fault-generator-replay) replaces the entire set in saved order, retaining rule IDs, remaining counts and captured random positions. Java scenarios use declaration order. Browser Demo Mode follows the same first-trigger policy for shared stages. Compare effects across engines with deterministic probabilities. Seeded random samples are reproducible within each engine only.
+
 ## Request and response rules
 
-1. **Idempotency.** Use an `Idempotency-Key` of 8–128 characters on payment legs and transfer creation. Identical transfer replay in the active run returns `200` except while `UNKNOWN`. A different payload returns `409 IDEMPOTENCY_CONFLICT`. A missing key returns `400`. Registry operations use natural keys. Check each operation in OpenAPI.
+1. **Idempotency.** Use an `Idempotency-Key` of 8–128 characters on payment legs and transfer creation. Identical transfer replay in the active run returns `200` except while `UNKNOWN` or stale `IN_PROGRESS`, where it returns `409 RECONCILIATION_REQUIRED`. A different payload returns `409 IDEMPOTENCY_CONFLICT`. Inspect the returned state on every replay. A missing key returns `400`. Registry operations use natural keys. Check each operation in OpenAPI.
 2. **`transactionId` is not a credential.** It identifies a transfer; it never authorizes anything.
 3. **Money is a decimal string plus a currency** (`"100.00"`, `"USD"`), never a floating-point number.
 4. **Participants report only what they know.** A leg status is `ACCEPTED`, `COMPLETED`, or `REJECTED`. A participant never reports `UNKNOWN`.
-5. **`UNKNOWN` belongs to FinSim.** When a call to a participant times out, FinSim marks the transfer `UNKNOWN` (pending reconciliation). It then blocks retries (`409 RECONCILIATION_REQUIRED`) until `resolve` has asked each institution what actually happened.
+5. **`UNKNOWN` belongs to FinSim.** When a call to a participant times out, FinSim marks the transfer `UNKNOWN` (pending reconciliation). It then blocks retries (`409 RECONCILIATION_REQUIRED`) until `resolve` has asked each institution what actually happened. The same block applies to a stale `IN_PROGRESS` transfer, one still in progress past `finsim.transfer.stale-in-progress-after` (default `PT30S`): a matching replay returns `409 RECONCILIATION_REQUIRED`, and `resolve` claims the stale attempt for reconciliation. Calling `resolve` on a fresh `IN_PROGRESS` transfer is too early and returns `409`; if the transfer already reached a terminal state, `resolve` returns that existing result. Always inspect the returned state.
 6. **Rejection reason codes vs. API error codes.** A transfer rejected during orchestration is not an HTTP error: it is returned as a `Transfer` with `state: REJECTED` and a domain `reasonCode` (using ISO 20022 reason codes like `AC04`, `AM04`, `DUPL`, or FinSim platform codes like `FINSIM_TIMEOUT`), with `emittedBy` specifying `FINSIM`, `SOURCE`, or `DESTINATION`. Conversely, HTTP 4xx/5xx responses return the `Error` schema with machine-readable API error codes (`INVALID_REQUEST`, `MISSING_IDEMPOTENCY_KEY`, `IDEMPOTENCY_CONFLICT`, `RECONCILIATION_REQUIRED`, `TRANSFER_NOT_RESOLVABLE`, `NOT_FOUND`, `NETWORK_NOT_FOUND`, `NETWORK_ALREADY_EXISTS`, `INVALID_INSTITUTION`, `INSTITUTION_NOT_FOUND`, `INSTITUTION_ALREADY_EXISTS`, `NOT_A_MEMBER`, `INSTITUTION_SUSPENDED`, `ADMIN_DISABLED`, `CAPABILITY_NOT_SUPPORTED`, `SIMULATION_CONTROL_DISABLED`). `ADMIN_DISABLED` (403) is returned by guarded administrative routes in hosted `prod` deployments when no valid admin bearer token is sent (see [SECURITY.md](../SECURITY.md)). `CAPABILITY_NOT_SUPPORTED` is also a transfer `reasonCode`: as an HTTP error it comes from the registry (422); as a `reasonCode` it is a rejection, not an HTTP error.
 7. **Everything is `SYNTHETIC`.** Supply `"provenance": "SYNTHETIC"` on participant payment legs and their results. A platform `TransferRequest` instead takes `from`, `to`, `money` and `reference`.
 
@@ -87,9 +98,11 @@ CREATED → ACCEPTED → IN_PROGRESS → COMPLETED   (terminal)
 4. The transfer becomes `UNKNOWN` with `pendingAction: RETRY_CREDIT`. Retrying returns `409 RECONCILIATION_REQUIRED`.
 5. `POST /api/v1/transfers/{transactionId}/resolve` queries `bank-a` for the debit. Once the debit is confirmed, it queries `bank-b` for the credit.
    - If it already applied the credit, the transfer becomes `COMPLETED`.
-   - If it never received the call (`404`), FinSim re-sends the same `CREDIT` with the same `Idempotency-Key` once, then re-evaluates.
+   - If it reports `404 LEG_NOT_FOUND` with a nonblank error message, FinSim re-sends the same `CREDIT` with the same `Idempotency-Key` once, then re-evaluates.
    - If it definitively rejected the credit, FinSim reverses the debit with a new `CREDIT` leg to `bank-a` (`transactionId` `<id>-rev`, `reversalOf` set). The transfer becomes `REJECTED` once the reversal completes.
    - If `bank-b` cannot be reached, the transfer stays `UNKNOWN`; call `resolve` again later.
+
+FinSim checks the transaction ID, direction and `SYNTHETIC` provenance on payment results from both POST and GET. An empty or malformed reply, a mismatched leg, or a 404 without the expected error body leaves the transfer `UNKNOWN`. Resolution stops without sending another debit, credit or reversal.
 
 For a lost debit reply, use the same order. If the source reports `404 LEG_NOT_FOUND`, stop before making a credit. If it confirms the debit and the destination reports a missing credit, send the credit with `<transactionId>-credit`. Compare the [four recovery cases](quickstart.md#recovery-cases) with [ADR 0001](adr/0001-resolving-unknown-transfers.md).
 

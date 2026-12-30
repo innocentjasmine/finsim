@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
-import { cleanup, screen } from "@testing-library/react";
+import { act, cleanup, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FaultRuleDto, Institution, TransferResponse } from "@/api/types";
 import { renderWithProviders } from "@/test/renderWithProviders";
 import { TopologyCanvas } from "./TopologyCanvas";
+
+const { fitView } = vi.hoisted(() => ({ fitView: vi.fn() }));
 
 vi.mock("@xyflow/react", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@xyflow/react")>();
@@ -13,7 +15,7 @@ vi.mock("@xyflow/react", async (importOriginal) => {
     Handle: () => null,
     Background: () => null,
     Controls: () => null,
-    useReactFlow: () => ({ fitView: vi.fn() }),
+    useReactFlow: () => ({ fitView }),
     ReactFlow: ({
       nodes,
       edges,
@@ -21,7 +23,7 @@ vi.mock("@xyflow/react", async (importOriginal) => {
       children,
     }: {
       nodes: { id: string; type?: string; data: unknown }[];
-      edges: { id: string; label?: string }[];
+      edges: { id: string; source: string; target: string; label?: string; animated?: boolean }[];
       nodeTypes: Record<string, React.ComponentType<{ data: unknown }>>;
       children: React.ReactNode;
     }) => (
@@ -30,7 +32,17 @@ vi.mock("@xyflow/react", async (importOriginal) => {
           const NodeComponent = nodeTypes[node.type ?? ""];
           return NodeComponent ? <NodeComponent key={node.id} data={node.data} /> : null;
         })}
-        {edges.map((edge) => edge.label && <span key={edge.id}>{edge.label}</span>)}
+        {edges.map((edge) => (
+          <span
+            key={edge.id}
+            data-testid={edge.id}
+            data-animated={String(edge.animated)}
+            data-source={edge.source}
+            data-target={edge.target}
+          >
+            {edge.label}
+          </span>
+        ))}
         {children}
       </div>
     ),
@@ -76,10 +88,46 @@ const selfTransfer: TransferResponse = {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
+  fitView.mockClear();
   document.documentElement.classList.remove("dark");
 });
 
+function expectBankBToBankAPayment(directory: Institution[]) {
+  const reversedPayment: TransferResponse = {
+    ...selfTransfer,
+    state: "COMPLETED",
+    currentStage: "COMPLETED",
+    from: { institutionId: "bank-b", accountReference: "ACC-2" },
+    to: { institutionId: "bank-a", accountReference: "ACC-1" },
+  };
+  renderWithProviders(
+    <TopologyCanvas
+      participants={directory}
+      faults={[]}
+      activeTransfer={reversedPayment}
+      onQuickToggleTimeout={vi.fn()}
+    />,
+  );
+
+  const debitEdge = screen.getByTestId("e-bank-b-hub");
+  expect(debitEdge).toHaveAttribute("data-source", "bank-b");
+  expect(debitEdge).toHaveAttribute("data-target", "finsim-hub");
+  const creditEdge = screen.getByTestId("e-bank-a-hub");
+  expect(creditEdge).toHaveAttribute("data-source", "finsim-hub");
+  expect(creditEdge).toHaveAttribute("data-target", "bank-a");
+  expect(creditEdge).toHaveTextContent("CREDIT");
+}
+
 describe("TopologyCanvas", () => {
+  it("orients payment legs by role, not participant order", () => {
+    expectBankBToBankAPayment(participants);
+  });
+
+  it("orients payment legs after the directory is reordered", () => {
+    expectBankBToBankAPayment([...participants].reverse());
+  });
+
   it("shows both DEBIT and CREDIT badges for a same institution transfer", () => {
     renderWithProviders(
       <TopologyCanvas
@@ -113,4 +161,41 @@ describe("TopologyCanvas", () => {
     await user.click(screen.getByRole("button", { name: "+ Inject TIMEOUT" }));
     expect(onQuickToggleTimeout.mock.calls).toEqual([["bank-a"], ["bank-b"]]);
   });
+});
+
+it("keeps labels visible and fits without animation when reduced motion is enabled", () => {
+  let onChange = () => {};
+  const media = {
+    matches: true,
+    addEventListener: (_event: string, listener: () => void) => { onChange = listener; },
+    removeEventListener: vi.fn(),
+  };
+  vi.stubGlobal("matchMedia", vi.fn(() => media));
+  const pending: TransferResponse = {
+    ...selfTransfer,
+    state: "UNKNOWN",
+    currentStage: "CREDIT_LEG",
+    to: { institutionId: "bank-b", accountReference: "ACC-2" },
+  };
+
+  renderWithProviders(
+    <TopologyCanvas
+      participants={participants}
+      faults={[]}
+      activeTransfer={pending}
+      onQuickToggleTimeout={vi.fn()}
+    />,
+  );
+
+  expect(screen.getByText("CREDIT TIMEOUT")).toBeInTheDocument();
+  expect(screen.getByTestId("e-bank-a-hub")).toHaveAttribute("data-animated", "false");
+  expect(screen.getByTestId("e-bank-b-hub")).toHaveAttribute("data-animated", "false");
+  expect(fitView).toHaveBeenCalledWith({ padding: 0.18, duration: 0 });
+
+  act(() => {
+    media.matches = false;
+    onChange();
+  });
+  expect(screen.getByTestId("e-bank-a-hub")).toHaveAttribute("data-animated", "true");
+  expect(screen.getByTestId("e-bank-b-hub")).toHaveAttribute("data-animated", "true");
 });

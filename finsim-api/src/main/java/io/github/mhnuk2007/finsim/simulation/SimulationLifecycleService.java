@@ -1,6 +1,9 @@
 package io.github.mhnuk2007.finsim.simulation;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.StreamReadFeature;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.MapperFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -24,8 +27,8 @@ import io.github.mhnuk2007.finsim.sim.DeterministicRandom;
 import io.github.mhnuk2007.finsim.sim.FaultEvaluator;
 import io.github.mhnuk2007.finsim.sim.FaultEvaluatorSnapshotParticipant;
 import io.github.mhnuk2007.finsim.sim.SimulationCoordinator;
+import io.github.mhnuk2007.finsim.sim.SimulationCoordinator.PersistenceStep;
 import io.github.mhnuk2007.finsim.sim.SimulationCoordinator.TransitionResult;
-import io.github.mhnuk2007.finsim.sim.SimulationLifecycleExceptions.SimulationRestoreFailedException;
 import io.github.mhnuk2007.finsim.sim.SimulationLifecycleExceptions.SnapshotIncompatibleException;
 import io.github.mhnuk2007.finsim.sim.SimulationLifecycleExceptions.SnapshotIntegrityException;
 import io.github.mhnuk2007.finsim.sim.SimulationLifecycleExceptions.SnapshotNotFoundException;
@@ -61,10 +64,13 @@ import java.util.Optional;
 import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -75,7 +81,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class SimulationLifecycleService {
 
   private static final Logger log = LoggerFactory.getLogger(SimulationLifecycleService.class);
-  private static final int PAYLOAD_SCHEMA_VERSION = 1;
+  private static final int LEGACY_PAYLOAD_SCHEMA_VERSION = 1;
+  private static final int PAYLOAD_SCHEMA_VERSION = 2;
   private static final int MAX_SNAPSHOT_NAME_LENGTH = 128;
 
   record AccountSnapshotEntry(
@@ -85,7 +92,51 @@ public class SimulationLifecycleService {
       BigDecimal settledBalance,
       BigDecimal reservedBalance) {}
 
-  record PrngSnapshotEntry(long seed, long drawIndex) {}
+  record PrngSnapshotEntry(long seed, long drawIndex, Integer version, Long cursor) {
+    PrngSnapshotEntry(DeterministicRandom.State state) {
+      this(state.seed(), state.drawIndex(), state.version(), state.cursor());
+    }
+
+    // Only an untagged pair is legacy. Explicit nulls, partial entries and extra fields
+    // must never fall back to the double-only interpretation.
+    @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+    static PrngSnapshotEntry parse(JsonNode node) {
+      long seed = integer(node, "seed");
+      long index = integer(node, "drawIndex");
+      if (node.size() == 2) {
+        return new PrngSnapshotEntry(seed, index, null, null);
+      }
+      if (node.size() != 4) {
+        throw new IllegalArgumentException("Invalid PRNG snapshot fields");
+      }
+      return new PrngSnapshotEntry(
+          seed, index, Math.toIntExact(integer(node, "version")), integer(node, "cursor"));
+    }
+
+    private static long integer(JsonNode node, String field) {
+      JsonNode value = node.path(field);
+      if (!value.isIntegralNumber() || !value.canConvertToLong()) {
+        throw new IllegalArgumentException("Invalid PRNG snapshot field: " + field);
+      }
+      return value.longValue();
+    }
+
+    DeterministicRandom.State toState(int schemaVersion) {
+      if ((schemaVersion == LEGACY_PAYLOAD_SCHEMA_VERSION) != (version == null)) {
+        throw new SnapshotIntegrityException("PRNG entry does not match snapshot schema.");
+      }
+      if (version != null && version != DeterministicRandom.STATE_VERSION) {
+        throw new SnapshotIncompatibleException("Unsupported PRNG state version: " + version);
+      }
+      try {
+        return version == null
+            ? new DeterministicRandom.State(seed, drawIndex)
+            : new DeterministicRandom.State(seed, drawIndex, version, cursor);
+      } catch (IllegalArgumentException ex) {
+        throw new SnapshotIntegrityException("Invalid PRNG snapshot state.", ex);
+      }
+    }
+  }
 
   record ExtensionState(int version, JsonNode state) {}
 
@@ -147,6 +198,10 @@ public class SimulationLifecycleService {
     this.objectMapper =
         JsonMapper.builder()
             .findAndAddModules()
+            .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+            .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+            .disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT)
+            .disable(MapperFeature.ALLOW_COERCION_OF_SCALARS)
             .configure(MapperFeature.SORT_PROPERTIES_ALPHABETICALLY, true)
             .configure(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS, true)
             .configure(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS, false)
@@ -160,7 +215,10 @@ public class SimulationLifecycleService {
    */
   public String initializeOnStartup() {
     Instant baselineTime = properties.effectiveBaseline();
-    String bootId = coordinator.status().bootId();
+    String bootId = coordinator.bootId();
+    // A prior boot's singleton is diagnostic only. Do not admit work during startup.
+    coordinator.initializeState(
+        coordinator.status().activeRunId(), SimulationLifecycleState.RESTORE_PENDING);
     try {
       String freshRunId =
           transactionTemplate.execute(
@@ -171,9 +229,12 @@ public class SimulationLifecycleService {
                 if (prior.isPresent()) {
                   SimulationStateEntity existing = prior.get();
                   if (existing.getLifecycleStatus() != SimulationLifecycleState.ACTIVE) {
+                    stateRepository.archiveInterruptedRun();
                     log.warn(
-                        "Recovering stale simulation state status={} runId={} bootId={} on startup; starting fresh baseline run.",
+                        "Recovering stale simulation state status={} sourceRunId={} targetRunId={}"
+                            + " bootId={} on startup; starting fresh baseline run.",
                         existing.getLifecycleStatus(),
+                        existing.getSourceRunId(),
                         existing.getActiveRunId(),
                         existing.getBootId());
                   } else {
@@ -198,6 +259,8 @@ public class SimulationLifecycleService {
       coordinator.initializeState(freshRunId, SimulationLifecycleState.ACTIVE);
       return freshRunId;
     } catch (RuntimeException ex) {
+      coordinator.initializeState(
+          coordinator.status().activeRunId(), SimulationLifecycleState.FAILED_RESTORE);
       log.error("Baseline simulation startup initialization failed; failing fast.", ex);
       throw ex;
     }
@@ -256,9 +319,7 @@ public class SimulationLifecycleService {
                     Map<String, PrngSnapshotEntry> sortedPrngs = new TreeMap<>();
                     for (Map.Entry<String, DeterministicRandom.State> e :
                         faultPrngState.prngStates().entrySet()) {
-                      sortedPrngs.put(
-                          e.getKey(),
-                          new PrngSnapshotEntry(e.getValue().seed(), e.getValue().drawIndex()));
+                      sortedPrngs.put(e.getKey(), new PrngSnapshotEntry(e.getValue()));
                     }
 
                     SimulationSnapshotPayload payload =
@@ -336,13 +397,20 @@ public class SimulationLifecycleService {
               .formatted(trimmedId, activeBootId));
     }
 
+    if (payload.schemaVersion() != PAYLOAD_SCHEMA_VERSION
+        && payload.schemaVersion() != LEGACY_PAYLOAD_SCHEMA_VERSION) {
+      throw new SnapshotIncompatibleException(
+          "Unsupported snapshot schema: " + payload.schemaVersion());
+    }
+    if (payload.faultPrngStates() == null) {
+      throw new SnapshotIntegrityException("Missing fault PRNG states.");
+    }
     Map<String, DeterministicRandom.State> prngMap = new LinkedHashMap<>();
-    if (payload.faultPrngStates() != null) {
-      for (Map.Entry<String, PrngSnapshotEntry> entry : payload.faultPrngStates().entrySet()) {
-        prngMap.put(
-            entry.getKey(),
-            new DeterministicRandom.State(entry.getValue().seed(), entry.getValue().drawIndex()));
+    for (Map.Entry<String, PrngSnapshotEntry> entry : payload.faultPrngStates().entrySet()) {
+      if (entry.getKey().isBlank() || entry.getValue() == null) {
+        throw new SnapshotIntegrityException("Invalid fault PRNG entry.");
       }
+      prngMap.put(entry.getKey(), entry.getValue().toState(payload.schemaVersion()));
     }
 
     Map<String, ParticipantStateEntry> participantEntries = new LinkedHashMap<>();
@@ -381,71 +449,125 @@ public class SimulationLifecycleService {
             participantEntries);
 
     String targetRunId = nextRunId();
-    try {
-      TransitionResult result =
-          coordinator.restore(
-              reconstructed,
-              targetRunId,
-              runId ->
-                  transactionTemplate.executeWithoutResult(
-                      txStatus -> {
-                        advisoryLock.acquireInTransaction();
-                        faultService.replaceRules(payload.faultRules());
-                        restoreLedgerBalances(
-                            runId, entity.getVirtualTimestamp(), payload.accounts());
-                        for (SimulationSnapshotExtension extension : extensions) {
-                          extension.restoreRows(runId, extensionStates.get(extension.id()).state());
-                        }
-                        upsertState(runId, SimulationLifecycleState.ACTIVE, activeBootId);
-                      }),
-              runId -> {
-                for (SimulationSnapshotExtension extension : extensions) {
-                  extension.activateRestored(runId, extensionStates.get(extension.id()).state());
-                }
-              });
-      return new SimulationTransitionResponse(
-          result.simulationRunId(),
-          trimmedId,
-          result.lifecycleState(),
-          virtualClock.now(),
-          result.durationMs());
-    } catch (SimulationRestoreFailedException ex) {
-      markDbStateFailedRestore(ex);
-      throw ex;
-    }
+    TransitionResult result =
+        coordinator.restore(
+            reconstructed,
+            targetRunId,
+            activation(
+                runId -> {
+                  faultService.replaceRules(payload.faultRules());
+                  restoreLedgerBalances(runId, entity.getVirtualTimestamp(), payload.accounts());
+                  for (SimulationSnapshotExtension extension : extensions) {
+                    extension.restoreRows(runId, extensionStates.get(extension.id()).state());
+                  }
+                }),
+            runId -> {
+              for (SimulationSnapshotExtension extension : extensions) {
+                extension.activateRestored(runId, extensionStates.get(extension.id()).state());
+              }
+            });
+    return new SimulationTransitionResponse(
+        result.simulationRunId(),
+        trimmedId,
+        result.lifecycleState(),
+        virtualClock.now(),
+        result.durationMs());
   }
 
-  /**
-   * Resets mutable simulation state to configured baseline into a fresh {@code simulationRunId}.
-   */
+  /** Resets mutable simulation state to configured baseline into a fresh simulation run. */
   public SimulationTransitionResponse resetToBaseline() {
     controlGuard.requireControlEnabled("POST /api/v1/simulations/reset");
     Instant baselineTime = properties.effectiveBaseline();
-    String targetRunId = nextRunId();
-    String bootId = coordinator.status().bootId();
-    SimulationResetContext context = new SimulationResetContext(targetRunId, baselineTime);
+    SimulationResetContext context = new SimulationResetContext(nextRunId(), baselineTime);
+    TransitionResult result =
+        coordinator.reset(
+            context,
+            activation(
+                runId -> {
+                  faultService.replaceRules(List.of());
+                  postConfiguredBaselineBalances(runId, baselineTime);
+                }));
+    return new SimulationTransitionResponse(
+        result.simulationRunId(),
+        null,
+        result.lifecycleState(),
+        virtualClock.now(),
+        result.durationMs());
+  }
 
-    try {
-      TransitionResult result =
-          coordinator.reset(
-              context,
-              runId ->
-                  transactionTemplate.executeWithoutResult(
-                      txStatus -> {
-                        advisoryLock.acquireInTransaction();
-                        faultService.replaceRules(List.of());
-                        postConfiguredBaselineBalances(runId, baselineTime);
-                        upsertState(runId, SimulationLifecycleState.ACTIVE, bootId);
-                      }));
-      return new SimulationTransitionResponse(
-          result.simulationRunId(),
-          null,
-          result.lifecycleState(),
-          virtualClock.now(),
-          result.durationMs());
-    } catch (SimulationRestoreFailedException ex) {
-      markDbStateFailedRestore(ex);
-      throw ex;
+  /** Both transactions run under the same drain, with no connection held during activation. */
+  private PersistenceStep activation(Consumer<String> persistRows) {
+    if (TransactionSynchronizationManager.isActualTransactionActive()) {
+      throw new IllegalStateException(
+          "Simulation activation requires its own transaction boundaries");
+    }
+    return new Activation(persistRows);
+  }
+
+  private final class Activation implements PersistenceStep, TransactionSynchronization {
+    private final String bootId = coordinator.bootId();
+    private final Consumer<String> persistRows;
+    private boolean mayHaveCommitted;
+
+    Activation(Consumer<String> persistRows) {
+      this.persistRows = persistRows;
+    }
+
+    @Override
+    public void afterCompletion(int status) {
+      mayHaveCommitted = status != STATUS_ROLLED_BACK;
+    }
+
+    @Override
+    public boolean mayHaveCommitted() {
+      return mayHaveCommitted;
+    }
+
+    @Override
+    public void execute(String targetRunId) {
+      // Resolve the live source only after the coordinator has drained work.
+      String source = coordinator.status().activeRunId();
+      transactionTemplate.executeWithoutResult(
+          status -> {
+            advisoryLock.acquireInTransaction();
+            TransactionSynchronizationManager.registerSynchronization(this);
+            SimulationStateEntity state =
+                stateRepository.findById(SimulationStateEntity.SINGLETON_ID).orElseThrow();
+            boolean recovering = state.getLifecycleStatus() != SimulationLifecycleState.ACTIVE;
+            if (!bootId.equals(state.getBootId())
+                || !source.equals(recovering ? state.getSourceRunId() : state.getActiveRunId())) {
+              throw new IllegalStateException("Simulation lifecycle source has been superseded");
+            }
+            if (recovering) {
+              stateRepository.archiveInterruptedRun();
+            }
+            persistRows.accept(targetRunId);
+            state.beginActivation(source, targetRunId, Instant.now(wallClock));
+          });
+    }
+
+    @Override
+    public void finish(String targetRunId, SimulationLifecycleState outcome) {
+      try {
+        transactionTemplate.executeWithoutResult(
+            status -> {
+              advisoryLock.acquireInTransaction();
+              if (stateRepository.finishPending(
+                      bootId, targetRunId, outcome.name(), Instant.now(wallClock))
+                  != 1) {
+                throw new IllegalStateException(
+                    "Pending simulation target has been superseded: " + targetRunId);
+              }
+            });
+      } catch (RuntimeException failure) {
+        log.error(
+            "Cannot persist {} for simulation target {} in boot {}",
+            outcome,
+            targetRunId,
+            bootId,
+            failure);
+        throw failure;
+      }
     }
   }
 
@@ -580,21 +702,6 @@ public class SimulationLifecycleService {
     stateRepository.save(state);
   }
 
-  private void markDbStateFailedRestore(SimulationRestoreFailedException cause) {
-    try {
-      transactionTemplate.executeWithoutResult(
-          status -> {
-            advisoryLock.acquireInTransaction();
-            String runId = coordinator.status().activeRunId();
-            String bootId = coordinator.status().bootId();
-            upsertState(runId, SimulationLifecycleState.FAILED_RESTORE, bootId);
-          });
-    } catch (RuntimeException dbEx) {
-      log.error("Failed to persist FAILED_RESTORE status in simulation_state.", dbEx);
-      cause.addSuppressed(dbEx);
-    }
-  }
-
   private <T> T extractParticipantState(
       CapturedSimulationSnapshot snapshot, String participantId, Class<T> type) {
     ParticipantStateEntry entry = snapshot.participants().get(participantId);
@@ -616,7 +723,12 @@ public class SimulationLifecycleService {
 
   private SimulationSnapshotPayload deserializePayload(String snapshotId, String json) {
     try {
-      return objectMapper.readValue(json, SimulationSnapshotPayload.class);
+      SimulationSnapshotPayload payload =
+          objectMapper.readValue(json, SimulationSnapshotPayload.class);
+      if (payload == null) {
+        throw new SnapshotIntegrityException("Missing snapshot payload.");
+      }
+      return payload;
     } catch (JsonProcessingException ex) {
       throw new SnapshotIntegrityException(
           "Snapshot '%s' payload could not be parsed.".formatted(snapshotId), ex);

@@ -25,6 +25,9 @@ class FinSimCliTest {
   private final AtomicReference<String> lastQuery = new AtomicReference<>();
   private final AtomicReference<String> lastBody = new AtomicReference<>();
   private final AtomicReference<String> lastIdempotencyKey = new AtomicReference<>();
+  private final AtomicReference<String> lastAuthorization = new AtomicReference<>();
+  private final java.util.concurrent.atomic.AtomicInteger requestCount =
+      new java.util.concurrent.atomic.AtomicInteger();
 
   @AfterEach
   void stopServer() {
@@ -39,11 +42,13 @@ class FinSimCliTest {
     server.createContext(
         "/",
         exchange -> {
+          requestCount.incrementAndGet();
           lastMethod.set(exchange.getRequestMethod());
           lastPath.set(exchange.getRequestURI().getPath());
           lastRawPath.set(exchange.getRequestURI().getRawPath());
           lastQuery.set(exchange.getRequestURI().getRawQuery());
           lastIdempotencyKey.set(exchange.getRequestHeaders().getFirst("Idempotency-Key"));
+          lastAuthorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
           lastBody.set(
               new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
           byte[] bytes = responseBody.getBytes(StandardCharsets.UTF_8);
@@ -84,6 +89,7 @@ class FinSimCliTest {
             "join",
             "verify",
             "transfer",
+            "transfers",
             "trace",
             "resolve",
             "fault",
@@ -99,6 +105,122 @@ class FinSimCliTest {
     Result result = run("register", "-h");
     assertThat(result.exit()).isZero();
     assertThat(result.out()).contains("finsim register");
+  }
+
+  private static final String TRANSFER_PAGE =
+      """
+      {"items":[
+        {"transactionId":"tx-z","state":"UNKNOWN","networkId":"sandbox",
+         "from":{"institutionId":"bank-a"},"to":{"institutionId":"bank-b"},
+         "money":{"amount":"12345678901234.12340000","currency":"USD"}},
+        {"transactionId":"tx-a","state":"COMPLETED","networkId":"sandbox",
+         "from":{"institutionId":"bank-b"},"to":{"institutionId":"bank-a"},
+         "money":{"amount":"0.01000000","currency":"EUR"}}],
+       "total":52,"limit":25,"offset":0}
+      """;
+
+  @Test
+  void transfersListsOnePageWithReadableExactAmountsAndServerOrder() throws Exception {
+    String url = stubFinSim(200, TRANSFER_PAGE);
+    Result result = run("transfers", "--finsim", url);
+    assertThat(result.exit()).isZero();
+    assertThat(result.err()).isEmpty();
+    assertThat(lastMethod.get()).isEqualTo("GET");
+    assertThat(lastPath.get()).isEqualTo("/api/v1/transfers");
+    assertThat(lastQuery.get()).isEqualTo("limit=25&offset=0");
+    assertThat(requestCount.get()).isEqualTo(1);
+    assertThat(result.out())
+        .contains(
+            "total 52",
+            "limit 25",
+            "offset 0",
+            "UNKNOWN",
+            "COMPLETED",
+            "network=sandbox",
+            "bank-a -> bank-b",
+            "12345678901234.12340000 USD",
+            "0.01000000 EUR");
+    assertThat(result.out().indexOf("tx-z")).isLessThan(result.out().indexOf("tx-a"));
+  }
+
+  @Test
+  void transfersEncodesCombinedFiltersAndHistoricalRunAndPreservesRawJson() throws Exception {
+    String url = stubFinSim(200, TRANSFER_PAGE);
+    Result result =
+        run(
+            "transfers",
+            "--network",
+            "net & one",
+            "--institution",
+            "bank/é",
+            "--state",
+            "UNKNOWN",
+            "--simulation-run-id",
+            "RUN-001+old",
+            "--limit",
+            "25",
+            "--offset",
+            "25",
+            "--json",
+            "--finsim",
+            url);
+    assertThat(result.exit()).isZero();
+    assertThat(lastQuery.get())
+        .isEqualTo(
+            "networkId=net%20%26%20one&institutionId=bank%2F%C3%A9&state=UNKNOWN"
+                + "&simulationRunId=RUN-001%2Bold&limit=25&offset=25");
+    assertThat(requestCount.get()).isEqualTo(1);
+    assertThat(result.out().strip()).isEqualTo(TRANSFER_PAGE.strip());
+  }
+
+  @Test
+  void transfersAcceptsEmptyPagesInBothOutputModes() throws Exception {
+    String page = "{\"items\":[],\"total\":0,\"limit\":100,\"offset\":0}";
+    String url = stubFinSim(200, page);
+    Result readable = run("transfers", "--limit", "100", "--finsim", url);
+    assertThat(readable.exit()).isZero();
+    assertThat(readable.out()).contains("No transfers found.", "total 0");
+    Result json = run("transfers", "--json", "--finsim", url);
+    assertThat(json.exit()).isZero();
+    assertThat(json.out().strip()).isEqualTo(page);
+  }
+
+  @Test
+  void transfersRejectsInvalidArgumentsBeforeSendingRequests() throws Exception {
+    String url = stubFinSim(200, TRANSFER_PAGE);
+    for (String[] options :
+        List.of(
+            new String[] {"--limit", "0"},
+            new String[] {"--limit", "101"},
+            new String[] {"--limit", "abc"},
+            new String[] {"--offset", "-1"},
+            new String[] {"--simulation-run-id", " "},
+            new String[] {"--simulation-run-id", "x".repeat(65)})) {
+      var args = new java.util.ArrayList<>(List.of("transfers", "--finsim", url));
+      args.addAll(List.of(options));
+      Result result = run(args.toArray(String[]::new));
+      assertThat(result.exit()).isEqualTo(CommandLine.ExitCode.USAGE);
+      assertThat(result.err()).isNotEmpty();
+    }
+    assertThat(requestCount.get()).isZero();
+  }
+
+  @Test
+  void transfersReportsHttpAndMalformedResponseFailures() throws Exception {
+    String url = stubFinSim(400, "{\"code\":\"INVALID_REQUEST\"}");
+    Result failure = run("transfers", "--state", "INVALID", "--json", "--finsim", url);
+    assertThat(failure.exit()).isEqualTo(FinSimCli.EXIT_FAILED);
+    assertThat(failure.out()).isEmpty();
+    assertThat(failure.err()).contains("HTTP 400", "INVALID_REQUEST");
+  }
+
+  @Test
+  void transfersReportsMalformedReadableResponse() throws Exception {
+    String url = stubFinSim(200, "{\"items\":null}");
+    Result result = run("transfers", "--finsim", url);
+    assertThat(result.exit()).isEqualTo(FinSimCli.EXIT_FAILED);
+    assertThat(result.out()).isEmpty();
+    assertThat(result.err()).contains("Invalid FinSim response");
   }
 
   @Test
@@ -121,6 +243,29 @@ class FinSimCliTest {
     assertThat(ContractJson.parse(result.out().strip())).isInstanceOf(java.util.Map.class);
     assertThat(result.out()).doesNotContain("[FAIL]").doesNotContain("Warning:");
     assertThat(result.err()).contains("failed");
+  }
+
+  @Test
+  void verifySummaryUsesActualPhaseCount() {
+    var eightPhases =
+        java.util.stream.IntStream.rangeClosed(1, 8)
+            .mapToObj(i -> new ParticipantVerifier.Phase("Phase " + i, "PASS", List.of()))
+            .toList();
+    var eightResult =
+        new ParticipantVerifier.Result("http://localhost:9001", true, 12L, eightPhases);
+    assertThat(FinSimCli.Verify.verificationSummary(eightResult))
+        .isEqualTo("All 8 conformance phases PASSED.");
+
+    var threePhases = eightPhases.subList(0, 3);
+    var threeResult =
+        new ParticipantVerifier.Result("http://localhost:9001", true, 5L, threePhases);
+    assertThat(FinSimCli.Verify.verificationSummary(threeResult))
+        .isEqualTo("All 3 conformance phases PASSED.");
+
+    var failedResult =
+        new ParticipantVerifier.Result("http://localhost:9001", false, 8L, eightPhases);
+    assertThat(FinSimCli.Verify.verificationSummary(failedResult))
+        .isEqualTo("Participant verification FAILED.");
   }
 
   @Test
@@ -150,6 +295,67 @@ class FinSimCliTest {
         .contains("\"name\":\"My \\\"Bank\\\"\"")
         .contains("\"type\":\"BANK\"")
         .contains("\"capabilities\":[\"ACCOUNT_DEBIT\",\"ACCOUNT_CREDIT\",\"STATUS_QUERY\"]");
+  }
+
+  @Test
+  void adminTokenFlagSendsBearerHeaderWithoutPrintingToken() throws Exception {
+    String url = stubFinSim(201, "{\"id\":\"my-bank\"}");
+    String token = "test-admin-token-1234567890";
+
+    Result result =
+        run(
+            "register",
+            "--finsim",
+            url,
+            "--admin-token",
+            token,
+            "--id",
+            "my-bank",
+            "--name",
+            "My Bank",
+            "--base-url",
+            "http://localhost:9100",
+            "--capabilities",
+            "STATUS_QUERY");
+
+    assertThat(result.exit()).isZero();
+    assertThat(lastAuthorization.get()).isEqualTo("Bearer " + token);
+    assertThat(result.out()).doesNotContain(token);
+    assertThat(result.err()).doesNotContain(token);
+    assertThat(run("register", "--help").out()).contains("--admin-token").doesNotContain(token);
+  }
+
+  @Test
+  void adminTokenDefaultsFromEnvironmentVariable() throws Exception {
+    var field = FinSimCli.Connection.class.getDeclaredField("adminToken");
+    var option = field.getAnnotation(picocli.CommandLine.Option.class);
+
+    assertThat(option.names()).containsExactly("--admin-token");
+    assertThat(option.defaultValue()).isEqualTo("${env:FINSIM_ADMIN_TOKEN:-}");
+    assertThat(option.description()).noneMatch(text -> text.contains("${DEFAULT-VALUE}"));
+  }
+
+  @Test
+  void blankAdminTokenDoesNotSendAuthorizationHeader() throws Exception {
+    String url = stubFinSim(200, "[]");
+
+    Result result = run("institutions", "--finsim", url, "--admin-token", "   ");
+
+    assertThat(result.exit()).isZero();
+    assertThat(lastAuthorization.get()).isNull();
+  }
+
+  @Test
+  void adminDisabledErrorIsReadableAndDoesNotPrintToken() throws Exception {
+    String url = stubFinSim(403, "{\"code\":\"ADMIN_DISABLED\"}");
+    String token = "test-admin-token-1234567890";
+
+    Result result = run("fault", "clear", "--finsim", url, "--admin-token", token);
+
+    assertThat(result.exit()).isEqualTo(FinSimCli.EXIT_FAILED);
+    assertThat(lastAuthorization.get()).isEqualTo("Bearer " + token);
+    assertThat(result.err()).contains("403").contains("ADMIN_DISABLED").doesNotContain(token);
+    assertThat(result.out()).doesNotContain(token);
   }
 
   @Test
@@ -1360,9 +1566,9 @@ class FinSimCliTest {
 
     Result result = run("scenario", "run", scenario.toString(), "--live", "--finsim", baseUrl);
 
-    assertThat(result.exit()).isZero();
-    assertThat(result.out()).contains("Scenario PASSED.");
     assertThat(result.err()).contains("skipping 1 balance assertion(s) in --live mode");
+    assertThat(result.exit()).isEqualTo(FinSimCli.EXIT_INCOMPLETE);
+    assertThat(result.out()).contains("Scenario INCOMPLETE").doesNotContain("Scenario PASSED");
     assertThat(calls)
         .contains("POST /api/v1/transfers/tx-first/resolve")
         .doesNotContain("POST /api/v1/transfers/tx-second/resolve");
@@ -1378,6 +1584,48 @@ class FinSimCliTest {
     assertThat(evt.httpMethod()).isEqualTo("POST");
     assertThat(evt.requestPath()).isEqualTo("/finsim/v1/payments");
     assertThat(evt.durationMs()).isEqualTo(12L);
+  }
+
+  @Test
+  void liveScenarioWithSkippedBalancesReportsIncompleteJson(
+      @org.junit.jupiter.api.io.TempDir Path tmpDir) throws Exception {
+    Path scenario = tmpDir.resolve("live-incomplete.yaml");
+    Files.writeString(
+        scenario,
+        """
+        version: "finsim/scenario/v1"
+        name: "live-incomplete"
+        network: "sandbox"
+        seed: 13
+        participants:
+          - id: "bank-a"
+            accounts: [{ reference: "ACC-1", initialBalance: "100.00", currency: "USD" }]
+          - id: "bank-b"
+            accounts: [{ reference: "ACC-2", initialBalance: "0.00", currency: "USD" }]
+        steps:
+          - step: 1
+            action: "TRANSFER"
+            from: "bank-a:ACC-1"
+            to: "bank-b:ACC-2"
+            amount: "10.00"
+            currency: "USD"
+            expectedState: "COMPLETED"
+        assertions:
+          balances:
+            - account: "bank-a:ACC-1"
+              expectedBalance: "90.00"
+            - account: "bank-b:ACC-2"
+              expectedBalance: "10.00"
+        """);
+    String url = stubFinSim(201, "{\"transactionId\":\"tx-incomplete\",\"state\":\"COMPLETED\"}");
+    Result result =
+        run("scenario", "run", scenario.toString(), "--live", "--json", "--finsim", url);
+    assertThat(result.exit()).isEqualTo(FinSimCli.EXIT_INCOMPLETE);
+    assertThat(result.out())
+        .contains("\"passed\":false")
+        .contains("\"status\":\"INCOMPLETE\"")
+        .contains("\"incomplete\":true")
+        .contains("\"skippedBalanceAssertions\":2");
   }
 
   @Test
@@ -1460,5 +1708,84 @@ class FinSimCliTest {
     Result help = run("networks", "create", "--help");
     assertThat(help.exit()).isZero();
     assertThat(help.out()).contains("--id", "--name", "--currencies", "--finsim", "--json");
+  }
+
+  @Test
+  void liveJsonRunWithAssertionFailureAndSkippedBalancesFailsWithFailedStatus(
+      @org.junit.jupiter.api.io.TempDir Path tmpDir) throws Exception {
+    Path scenario = tmpDir.resolve("live-fail-skipped.yaml");
+    Files.writeString(
+        scenario,
+        """
+        version: "finsim/scenario/v1"
+        name: "live-fail-skipped"
+        network: "sandbox"
+        seed: 1
+        participants:
+          - id: "bank-a"
+            accounts: [{ reference: "ACC-1", initialBalance: "10.00", currency: "USD" }]
+          - id: "bank-b"
+            accounts: [{ reference: "ACC-2", initialBalance: "0.00", currency: "USD" }]
+        steps:
+          - step: 1
+            action: "TRANSFER"
+            from: "bank-a:ACC-1"
+            to: "bank-b:ACC-2"
+            amount: "1.00"
+            currency: "USD"
+            expectedState: "FAILED"
+        assertions:
+          balances:
+            - account: "bank-a:ACC-1"
+              expectedBalance: "9.00"
+        """);
+    String url = stubFinSim(200, "{\"transactionId\":\"tx-live-1\",\"state\":\"COMPLETED\"}");
+
+    Result result =
+        run("scenario", "run", scenario.toString(), "--live", "--finsim", url, "--json");
+
+    assertThat(result.exit()).isEqualTo(FinSimCli.EXIT_FAILED);
+    assertThat(result.out())
+        .contains("\"status\":\"FAILED\"")
+        .contains("\"passed\":false")
+        .contains("\"skippedBalanceAssertions\":1");
+  }
+
+  @Test
+  void liveJsonRunWithNoBalanceAssertionsAndPassingStepsIsPassed(
+      @org.junit.jupiter.api.io.TempDir Path tmpDir) throws Exception {
+    Path scenario = tmpDir.resolve("live-pass.yaml");
+    Files.writeString(
+        scenario,
+        """
+        version: "finsim/scenario/v1"
+        name: "live-pass"
+        network: "sandbox"
+        seed: 1
+        participants:
+          - id: "bank-a"
+            accounts: [{ reference: "ACC-1", initialBalance: "10.00", currency: "USD" }]
+          - id: "bank-b"
+            accounts: [{ reference: "ACC-2", initialBalance: "0.00", currency: "USD" }]
+        steps:
+          - step: 1
+            action: "TRANSFER"
+            from: "bank-a:ACC-1"
+            to: "bank-b:ACC-2"
+            amount: "1.00"
+            currency: "USD"
+            expectedState: "COMPLETED"
+        """);
+    String url = stubFinSim(200, "{\"transactionId\":\"tx-live-2\",\"state\":\"COMPLETED\"}");
+
+    Result result =
+        run("scenario", "run", scenario.toString(), "--live", "--finsim", url, "--json");
+
+    assertThat(result.exit()).isZero();
+    assertThat(result.out())
+        .contains("\"status\":\"PASSED\"")
+        .contains("\"passed\":true")
+        .contains("\"incomplete\":false")
+        .contains("\"skippedBalanceAssertions\":0");
   }
 }

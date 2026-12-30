@@ -1,6 +1,7 @@
 package io.github.mhnuk2007.finsim.cli;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Callable;
@@ -26,6 +27,7 @@ import picocli.CommandLine.Spec;
       FinSimCli.Join.class,
       FinSimCli.Verify.class,
       FinSimCli.Transfer.class,
+      FinSimCli.Transfers.class,
       FinSimCli.Trace.class,
       FinSimCli.Resolve.class,
       FinSimCli.Fault.class,
@@ -35,6 +37,7 @@ public class FinSimCli implements Runnable {
 
   static final int EXIT_FAILED = 1;
   static final int EXIT_NOT_IMPLEMENTED = 2;
+  static final int EXIT_INCOMPLETE = 3;
 
   public static void main(String[] args) {
     System.exit(new CommandLine(new FinSimCli()).execute(args));
@@ -53,8 +56,14 @@ public class FinSimCli implements Runnable {
         defaultValue = "${env:FINSIM_URL:-http://localhost:8080}")
     String finsimUrl;
 
+    @Option(
+        names = "--admin-token",
+        description = "Admin token for guarded routes (env FINSIM_ADMIN_TOKEN).",
+        defaultValue = "${env:FINSIM_ADMIN_TOKEN:-}")
+    String adminToken;
+
     FinSimClient client() {
-      return new FinSimClient(finsimUrl);
+      return new FinSimClient(finsimUrl, adminToken);
     }
   }
 
@@ -79,12 +88,17 @@ public class FinSimCli implements Runnable {
       try {
         FinSimClient.Response response = execute(client);
         if (response.ok()) {
-          printSuccess(response.body());
+          spec.commandLine()
+              .getOut()
+              .println(jsonMode ? response.body() : formatSuccess(response.body()));
           return 0;
         }
         spec.commandLine()
             .getErr()
             .println("FinSim answered HTTP " + response.status() + ": " + response.body());
+        return EXIT_FAILED;
+      } catch (InvalidResponseException e) {
+        spec.commandLine().getErr().println("Invalid FinSim response: " + e.getMessage());
         return EXIT_FAILED;
       } catch (IllegalArgumentException e) {
         spec.commandLine().getErr().println(e.getMessage());
@@ -105,14 +119,15 @@ public class FinSimCli implements Runnable {
       }
     }
 
-    /**
-     * Prints a successful response. JSON mode pins the machine-readable contract: the raw payload
-     * only, with nothing else on stdout. The default output is the same payload today (the CLI has
-     * no table formatting yet); when human-readable formatting is added it must branch on {@code
-     * jsonMode} and keep this path raw.
-     */
-    private void printSuccess(String body) {
-      spec.commandLine().getOut().println(body);
+    /** Formats human-readable output. JSON mode always prints the original response. */
+    String formatSuccess(String body) {
+      return body;
+    }
+  }
+
+  static class InvalidResponseException extends RuntimeException {
+    InvalidResponseException(String message, Throwable cause) {
+      super(message, cause);
     }
   }
 
@@ -378,14 +393,15 @@ public class FinSimCli implements Runnable {
           spec.commandLine().getOut().println("[" + phase.status() + "] " + phase.name());
           for (String detail : phase.details()) spec.commandLine().getOut().println("  " + detail);
         }
-        spec.commandLine()
-            .getOut()
-            .println(
-                result.passed()
-                    ? "All 7 conformance phases PASSED."
-                    : "Participant verification FAILED.");
+        spec.commandLine().getOut().println(verificationSummary(result));
       }
       return result.passed() ? 0 : EXIT_FAILED;
+    }
+
+    static String verificationSummary(ParticipantVerifier.Result result) {
+      return result.passed()
+          ? "All " + result.phases().size() + " conformance phases PASSED."
+          : "Participant verification FAILED.";
     }
   }
 
@@ -496,6 +512,75 @@ public class FinSimCli implements Runnable {
           "/api/v1/networks/" + FinSimClient.encodePathSegment(network) + "/transfers",
           sb.toString(),
           key);
+    }
+  }
+
+  @Command(
+      name = "transfers",
+      mixinStandardHelpOptions = true,
+      description = "List one page of transfers for the active or a specified simulation run.")
+  static class Transfers extends ApiCommand {
+    @Option(
+        names = {"--network", "-n"},
+        description = "Filter by network id.")
+    String network;
+
+    @Option(names = "--institution", description = "Match either institution id.")
+    String institution;
+
+    @Option(names = "--state", description = "Filter by transfer state, for example UNKNOWN.")
+    String state;
+
+    @Option(names = "--simulation-run-id", description = "Historical run id (1–64 characters).")
+    String simulationRunId;
+
+    @Option(
+        names = "--limit",
+        defaultValue = "25",
+        description = "Page size (1–100). Default: ${DEFAULT-VALUE}")
+    int limit;
+
+    @Option(
+        names = "--offset",
+        defaultValue = "0",
+        description = "Page offset (nonnegative). Default: ${DEFAULT-VALUE}")
+    int offset;
+
+    @Override
+    FinSimClient.Response execute(FinSimClient client) throws IOException, InterruptedException {
+      if (limit < 1 || limit > 100) {
+        throw new IllegalArgumentException("--limit must be between 1 and 100.");
+      }
+      if (offset < 0) {
+        throw new IllegalArgumentException("--offset must be nonnegative.");
+      }
+      if (simulationRunId != null && (simulationRunId.isBlank() || simulationRunId.length() > 64)) {
+        throw new IllegalArgumentException(
+            "--simulation-run-id must contain 1–64 characters and not be blank.");
+      }
+      List<String> params = new ArrayList<>();
+      addFilter(params, "networkId", network);
+      addFilter(params, "institutionId", institution);
+      addFilter(params, "state", state);
+      addFilter(params, "simulationRunId", simulationRunId);
+      params.add("limit=" + limit);
+      params.add("offset=" + offset);
+      return client.get("/api/v1/transfers?" + String.join("&", params));
+    }
+
+    private static void addFilter(List<String> params, String name, String value) {
+      if (value != null) {
+        params.add(name + "=" + FinSimClient.encodeQueryValue(value));
+      }
+    }
+
+    @Override
+    String formatSuccess(String body) {
+      try {
+        return TransferPageFormatter.format(body);
+      } catch (IllegalArgumentException e) {
+        throw new InvalidResponseException(e.getMessage(), e);
+      }
     }
   }
 

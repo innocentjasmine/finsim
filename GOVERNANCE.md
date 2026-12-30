@@ -1,33 +1,33 @@
-# FinSim Governance
+# FinSim governance
 
-This document explains how decisions are made. It is deliberately short and will evolve as the community grows.
-
-## Current model: maintainer-led
-
-FinSim starts with a single lead maintainer, who makes final decisions when consensus isn't reached.
-
-| Role | Person |
-|---|---|
-| Lead maintainer | @mhnuk2007 |
+FinSim is maintainer-led. The [maintainer roster](MAINTAINERS.md) lists current responsibilities and volunteer openings.
 
 ## Roles
 
-- **Contributor:** anyone who opens an issue, sends a pull request, writes docs, or helps others.
-- **Maintainer:** has merge rights and helps review. Maintainers are expected to respond to issues and PRs in their area and to follow the Code of Conduct.
-- **Lead maintainer:** resolves disagreements, sets the roadmap priorities, and owns releases until a steering group exists.
+- **Contributors** report issues, submit changes, review work and support other users.
+- **Associate maintainers** triage issues and review changes with a sponsor during a 60-day trial. They have no independent merge or voting authority.
+- **Maintainers** review and merge changes in their assigned areas, mentor contributors and participate in design decisions. They aim to respond within a few days and arrange coverage when unavailable.
+- **The lead maintainer** coordinates the roadmap, resolves disagreements and owns releases until a steering group exists. The lead retains repository administration, branch protection and control of deployment credentials.
 
-## Becoming a maintainer
+Everyone follows the [Code of Conduct](CODE_OF_CONDUCT.md) and [contribution guide](CONTRIBUTING.md).
 
-Sustained, high-quality contributions (code, reviews, docs, or community support) over a few months. An existing maintainer nominates you in a public issue, and the lead maintainer confirms unless there are objections. Maintainers who become inactive for six months are moved to emeritus status, and can return on request.
+## Appointments and transitions
+
+1. Candidates apply under the [volunteer program](docs/maintainer-program.md). An existing maintainer may nominate a consenting candidate in a public issue and offer to sponsor them. Candidates who are not selected receive written feedback and may reapply.
+2. The lead considers objections and confirms the trial, recording its scope and start date. The roster identifies the associate and sponsor.
+3. After 60 days, the sponsor reports on technical judgment, reliability and collaboration. The lead addresses outstanding objections and records the appointment or explains what further experience is needed. Update the roster and permissions to match the decision.
+
+Maintainers can step down at any time. After six months of inactivity, maintainers move to emeritus status and may return on request. The lead removes unused access and confirms responsibilities on return.
+
+The lead may suspend access immediately to protect the project. For removal, the lead reviews the concern, gives the maintainer an opportunity to respond and records the outcome without exposing private reports. Follow the [security policy](SECURITY.md) and conduct reporting procedures for sensitive matters.
 
 ## How decisions are made
 
-1. **Everyday changes:** one maintainer approval and passing CI.
-2. **Contract, state machine, or locked-rule changes:** an ADR (see CONTRIBUTING.md), open for at least 7 days for comment, approved by the lead maintainer. These changes are breaking for users, so they get more scrutiny.
-3. **Roadmap changes:** proposed via an issue labeled `roadmap`, discussed openly, decided by the lead maintainer.
-4. **Disagreements:** discuss in the thread, then the lead maintainer decides and records the reasoning.
-
-When there are two or more active maintainers beyond the lead, the project will move to a majority vote among maintainers for ADRs, with the lead holding a tie-break.
+- **Everyday changes** require one maintainer approval and passing CI. Follow the contribution guide for issue reservations, testing and commit sign-off.
+- **Architecture decisions** require an [ADR](CONTRIBUTING.md#when-you-need-an-adr) for contract, state machine, module boundary or locked-rule changes. Allow at least seven days for public comment before approval.
+- **ADR approval** rests with the lead until two or more other active maintainers are in place. At that point, maintainers decide by majority vote, with the lead breaking ties.
+- **Roadmap changes** start in a public issue labeled `roadmap`. The lead decides after discussion.
+- **Disagreements** should be discussed in the relevant thread. Where no vote is prescribed, the lead resolves outstanding disagreements and records the reasoning.
 
 ## Versioning and stability
 

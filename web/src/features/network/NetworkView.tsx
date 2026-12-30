@@ -101,8 +101,12 @@ export function NetworkView({
     onSuccess: () => {
       setErrorState(null);
       queryClient.invalidateQueries({ queryKey: ["directory", mode, apiBaseUrl, networkId] });
-      queryClient.invalidateQueries({ queryKey: ["institutions", mode, apiBaseUrl] });
       queryClient.invalidateQueries({ queryKey: ["networks", mode, apiBaseUrl] });
+    },
+    // The institution was created even if the auto-join failed, so refresh the
+    // picker source regardless of the join outcome.
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: ["institutions", mode, apiBaseUrl] });
     },
     onError: (err) => handleMutationError(err, "Registration failed"),
   });

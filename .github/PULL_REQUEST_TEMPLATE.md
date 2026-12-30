@@ -16,6 +16,6 @@
 - [ ] `./gradlew build` passes locally
 - [ ] Tests added or updated
 - [ ] Docs updated (README status table, contract docs, or roadmap if behavior changed)
-- [ ] ADR added if this changes the contract, a state machine, a module boundary, or a locked rule
+- [ ] ADR added if this changes the contract, a state machine, a module boundary, or a locked rule (and indexed in `docs/README.md`)
 - [ ] Simulated entities expose `"provenance": "SYNTHETIC"`
 - [ ] No secrets, real card numbers, or personal data in code, tests, or examples

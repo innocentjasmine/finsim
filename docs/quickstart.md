@@ -1,6 +1,6 @@
 # Quickstart
 
-> **Status: Milestone 1 complete; Milestone 2 core foundations active (`V1`–`V13`).**
+> **Status: Milestone 1 complete; Milestone 2 core foundations active (`V1`–`V17`).**
 > The database, FinSim platform API, institution registry, payment transfer orchestration (`POST /api/v1/networks/{networkId}/transfers`), paginated transfer history (`GET /api/v1/transfers`), ATM withdrawal orchestration (`POST /api/v1/networks/{networkId}/atm/withdrawals`), reconciliation resolution (`POST /api/v1/transfers/{transactionId}/resolve`), trace recording (`GET /api/v1/transfers/{transactionId}/trace`), fault injection (`POST/GET/DELETE /api/v1/faults`), virtual clock API (`GET/POST /api/v1/clock*`), double-entry ledger core (`V9`), simulation snapshot/reset engine (`V10`, `/api/v1/simulations/*`), platform-managed card authorizations (`V11`, `/api/v1/authorizations*`), property-based chaos testing (#24), CLI commands, Web Simulation Cockpit (`web/`), four sample banks (Java, Python, Node.js, Go), and the Java sample ATM (`atm-01`) are **runnable today**.
 > Track remaining Milestone 2 work and open correctness/usability/performance issues in [Master Tracker #300](https://github.com/mhnuk2007/finsim/issues/300), [milestone-1-issues.md](milestone-1-issues.md), and [good-first-issues.md](good-first-issues.md).
 
@@ -119,7 +119,7 @@ curl http://localhost:8080/actuator/health
 # {"status":"UP"}
 ```
 
-Flyway applies database migrations from `V1__baseline.sql` through `V13__drop_legacy_institutions.sql`. With seeding enabled, Spring Boot runs [RegistrySeeder](../finsim-registry/src/main/java/io/github/mhnuk2007/finsim/registry/internal/RegistrySeeder.java) to create the USD `sandbox` network and register `bank-a` and `bank-b` as members. The `docker` profile also seeds `atm-01`.
+Flyway applies database migrations from `V1__baseline.sql` through `V17__fault_rule_registration_order.sql`. With seeding enabled, Spring Boot runs [RegistrySeeder](../finsim-registry/src/main/java/io/github/mhnuk2007/finsim/registry/internal/RegistrySeeder.java) to create the USD `sandbox` network and register `bank-a` and `bank-b` as members. The `docker` profile also seeds `atm-01`.
 
 ---
 
@@ -211,6 +211,8 @@ curl http://localhost:9002/sample/accounts
 curl http://localhost:9005/sample/cassettes
 ```
 
+Before sending a payment, record each starting balance. The platform and the sample banks can start with different amounts. See [how to reconcile all four samples across a platform reset](known-limitations.md#reconcile-participant-balances-with-the-platform).
+
 You can even test a direct idempotent payment leg against Bank A:
 
 ```bash
@@ -244,7 +246,7 @@ Set-Alias finsim "$PWD\finsim-cli\build\install\finsim\bin\finsim.bat"
 finsim --version
 ```
 
-Continue to [offline replay](#offline-replay) or [local recovery](#local-recovery). Registry commands below require a running API. Guarded deployments may refuse mutations. Operator-token support in the CLI is [pending](https://github.com/mhnuk2007/finsim/issues/280).
+Continue to [offline replay](#offline-replay) or [local recovery](#local-recovery). Registry commands below require a running API. Guarded deployments may refuse mutations; pass `--admin-token <token>` or set `FINSIM_ADMIN_TOKEN` when an operator token is required ([#280](https://github.com/mhnuk2007/finsim/issues/280) / [#388](https://github.com/mhnuk2007/finsim/pull/388)).
 
 ### List Seeded Institutions and Networks
 
@@ -337,6 +339,24 @@ The trace captures:
 - Outbound HTTP participant requests, response status codes, and call durations.
 - Injected faults and rule evaluations.
 
+### Listing Transfer History
+
+List the first page for the active simulation run, or filter by network,
+institution (either side), state, and an explicit historical run:
+
+```bash
+finsim transfers
+finsim transfers --network sandbox --state UNKNOWN --institution bank-a
+finsim transfers --simulation-run-id RUN-001 --limit 25 --offset 25
+finsim transfers --network sandbox --json
+```
+
+The default page size is 25 and the offset is 0. Limits range from 1 to 100.
+Each invocation fetches one page in server order. JSON output includes
+`items`, `total`, `limit` and `offset`, with monetary amounts as exact strings.
+Omit the run ID to use the active run. Use `finsim trace <transactionId>` to
+inspect an individual transfer.
+
 <a id="local-recovery"></a>
 
 ### Resolve a lost credit reply on the local stack
@@ -376,7 +396,7 @@ If the transfer remains `UNKNOWN`, check bank health and [the decision table](ad
 
 ### Declarative Scenario DSL & Deterministic Replay
 
-The offline fixture starts at 500 / 100 USD. Its assertions require `UNKNOWN`, then `COMPLETED` and 450 / 150 USD. Use `--verify-replay` for isolated comparisons. The separate `--live` mode cannot verify balances or replay and rejects `ADVANCE_TIME`.
+The offline fixture starts at 500 / 100 USD. Its assertions require `UNKNOWN`, then `COMPLETED` and 450 / 150 USD. Use `--verify-replay` for isolated comparisons. The separate `--live` mode cannot verify balances or replay and rejects `ADVANCE_TIME`. When a `--live` scenario includes required balance assertions and no other assertion fails, the CLI reports `INCOMPLETE` and exits with **`3`** (`EXIT_INCOMPLETE`) rather than `0` — real assertion failures exit **`1`**. In `--json` mode, check `passed` (`false`), `status` (`"INCOMPLETE"`), `incomplete` (`true`), and `skippedBalanceAssertions`.
 
 To run reproducible multi-step chaos workflows declaratively from YAML or JSON (including stage-targeted faults like `RESPONSE_LOST_AFTER_PROCESSING` and virtual-clock `startTime` / `ADVANCE_TIME` time-travel steps) and verify canonical trace + exact `BigDecimal` balance equivalence across isolated runs:
 

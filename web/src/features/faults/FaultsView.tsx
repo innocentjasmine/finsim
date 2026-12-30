@@ -19,6 +19,16 @@ const FAULT_STAGE_OPTIONS: { value: FaultStage; label: string }[] = [
   { value: "RESOLVE_REVERSAL", label: "RESOLVE_REVERSAL" },
 ];
 
+/**
+ * An empty seed means "no seed". Any other text must parse to a safe integer,
+ * otherwise Number() silently rounds it (e.g. 9007199254740993 -> 9007199254740992).
+ */
+function isSafeSeedInput(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return true;
+  return Number.isSafeInteger(Number(trimmed));
+}
+
 interface FaultsViewProps {
   mode: ConnectionMode;
   onOpenLiveAuth?: () => void;
@@ -256,7 +266,16 @@ export function FaultsView({ mode: propMode, onOpenLiveAuth }: FaultsViewProps) 
         <button
           type="button"
           disabled={addMutation.isPending}
-          onClick={() => addMutation.mutate()}
+          onClick={() => {
+            if (!isSafeSeedInput(seed)) {
+              setErrorState({
+                message: `PRNG seed must be an integer within the JavaScript safe range (±9007199254740991); "${seed.trim()}" would be rounded before it reaches the server.`,
+                isAuthGuard: false,
+              });
+              return;
+            }
+            addMutation.mutate();
+          }}
           className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-rose-600 px-3 py-2 text-xs font-semibold text-white hover:bg-rose-500 disabled:opacity-50"
         >
           <Plus className="h-3.5 w-3.5" />

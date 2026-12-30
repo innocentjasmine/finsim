@@ -1,0 +1,43 @@
+version: "finsim/scenario/v1"
+name: "overlapping-faults"
+network: "sandbox"
+seed: 42
+participants:
+  - id: "bank-a"
+    accounts:
+      - {reference: "ACC-1", initialBalance: "500.00", currency: "USD"}
+  - id: "bank-b"
+    accounts:
+      - {reference: "ACC-2", initialBalance: "100.00", currency: "USD"}
+
+# Declaration order wins over alphabetical order and stage specificity.
+faultRules:
+  - {id: "z-first", target: "bank-a", type: "DELAY", delayMs: 1, times: 1}
+  - {id: "a-next", target: "bank-a", stage: "DEBIT_SOURCE", type: "TIMEOUT", times: 1}
+  - {id: "credit", target: "bank-b", stage: "CREDIT", type: "DELAY", delayMs: 1, times: 1}
+
+steps:
+  - step: 1
+    action: "TRANSFER"
+    from: "bank-a:ACC-1"
+    to: "bank-b:ACC-2"
+    amount: "10.00"
+    currency: "USD"
+    expectedState: "COMPLETED"
+  - step: 2
+    action: "TRANSFER"
+    from: "bank-a:ACC-1"
+    to: "bank-b:ACC-2"
+    amount: "10.00"
+    currency: "USD"
+    expectedState: "UNKNOWN"
+
+assertions:
+  balances:
+    - {account: "bank-a:ACC-1", expectedBalance: "490.00"}
+    - {account: "bank-b:ACC-2", expectedBalance: "110.00"}
+  trace:
+    mustIncludeEvents:
+      - {kind: "FAULT_INJECTED", faultId: "z-first", stage: "debit_source"}
+      - {kind: "FAULT_INJECTED", faultId: "credit", stage: "credit_destination"}
+      - {kind: "FAULT_INJECTED", faultId: "a-next", stage: "debit_source"}

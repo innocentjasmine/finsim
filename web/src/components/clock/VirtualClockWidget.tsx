@@ -139,7 +139,6 @@ export function VirtualClockWidget({ mode: propMode, apiBaseUrl: propBaseUrl }: 
         type="button"
         aria-haspopup="dialog"
         aria-expanded={isOpen}
-        aria-label="Virtual Clock controls"
         onClick={() => setIsOpen((prev) => !prev)}
         title={
           clock

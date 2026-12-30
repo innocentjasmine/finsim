@@ -49,6 +49,17 @@ describe("FaultsView", () => {
     expect(api.deleteFault).toHaveBeenCalledWith("fault-new");
   });
 
+  it("rejects a seed outside the safe integer range before posting", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<FaultsView mode="live" />);
+
+    await user.type(screen.getByLabelText(/PRNG Seed/), "9007199254740993");
+    await user.click(screen.getByRole("button", { name: "Inject Fault Rule" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("safe range");
+    expect(api.addFault).not.toHaveBeenCalled();
+  });
+
   it("clears successfully when a single-use fault expires after the list was loaded", async () => {
     const user = userEvent.setup();
     let serverFaults = [

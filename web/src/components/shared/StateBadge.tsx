@@ -35,7 +35,7 @@ export function StateBadge({
         className={cn(
           "h-1.5 w-1.5 rounded-full",
           state === "COMPLETED" && "bg-emerald-500",
-          state === "UNKNOWN" && "animate-pulse bg-amber-500",
+          state === "UNKNOWN" && "animate-pulse motion-reduce:animate-none bg-amber-500",
           state === "REJECTED" && "bg-rose-500",
           (state === "IN_PROGRESS" || state === "ACCEPTED") && "bg-sky-500",
           state === "CREATED" && "bg-slate-400",

@@ -25,6 +25,7 @@ import io.github.mhnuk2007.finsim.registry.Capability;
 import io.github.mhnuk2007.finsim.registry.Registry;
 import io.github.mhnuk2007.finsim.registry.RegistryException;
 import io.github.mhnuk2007.finsim.sim.ScheduledEventHandle;
+import io.github.mhnuk2007.finsim.sim.SimulationCoordinator;
 import io.github.mhnuk2007.finsim.sim.VirtualClock;
 import io.github.mhnuk2007.finsim.simulation.SimulationRunContext;
 import io.github.mhnuk2007.finsim.transfer.AuthorizationCaptureResolution;
@@ -44,6 +45,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import org.springframework.stereotype.Service;
@@ -62,6 +64,8 @@ public class AuthorizationService implements AuthorizationCaptureResolution {
 
   private record Settlement(Transfer transfer, AuthorizationResponse response) {}
 
+  private final ConcurrentMap<String, CompletableFuture<Void>> inFlight = new ConcurrentHashMap<>();
+  private final String bootId;
   private final AuthorizationRepository repository;
   private final LedgerService ledger;
   private final Registry registry;
@@ -82,7 +86,9 @@ public class AuthorizationService implements AuthorizationCaptureResolution {
       Clock wallClock,
       SimulationRunContext runContext,
       AuthorizationCaptureTransfers transfers,
+      SimulationCoordinator coordinator,
       PlatformTransactionManager manager) {
+    this.bootId = coordinator.bootId();
     this.repository = repository;
     this.ledger = ledger;
     this.registry = registry;
@@ -250,68 +256,122 @@ public class AuthorizationService implements AuthorizationCaptureResolution {
   }
 
   private Settlement settle(Capture original, boolean resolving) {
+    // Coalesce local contenders outside the pool. Only the database claim grants ownership.
+    var done = new CompletableFuture<Void>();
+    CompletableFuture<Void> prior;
+    while ((prior = inFlight.putIfAbsent(original.transferId(), done)) != null) {
+      prior.join();
+    }
+    try {
+      return settleExclusively(original, resolving);
+    } finally {
+      inFlight.remove(original.transferId(), done);
+      done.complete(null);
+    }
+  }
+
+  private Settlement settleExclusively(Capture original, boolean resolving) {
     String runId = original.runId();
     String id = original.authorizationId();
-    Instant now = virtualClock.now();
-    Settlement result =
+    UUID owner = UUID.randomUUID();
+    Capture attempt =
         transactions.execute(
             status -> {
-              repository.lock("capture:" + original.transferId());
-              Capture attempt = repository.capture(original.transferId()).orElseThrow();
-              Event existing = repository.event(runId, id, attempt.key()).orElseThrow();
-              if (!resolving && existing.response() != null) {
-                return new Settlement(null, readResponse(existing.response()));
+              Capture current = repository.capture(original.transferId()).orElseThrow();
+              if (isDefinitive(current.outcome())
+                  || (!resolving && current.outcome().equals("UNKNOWN"))) {
+                return null;
               }
-              // Keep the authorization row unlocked during participant calls so clock advance can
-              // proceed.
-              Authorization auth = requireAuthorization(runId, id, false);
-              Transfer transfer =
-                  transfers.settle(
-                      attempt.transferId(),
-                      auth.networkId(),
-                      new CreateTransferRequest(
-                          dto(auth.from()),
-                          dto(auth.to()),
-                          new MoneyDto(attempt.amount().toPlainString(), auth.money().currency()),
-                          auth.id()),
-                      now);
-              auth = requireAuthorization(runId, id, true);
-              if (!isDefinitive(attempt.outcome())) {
-                if (transfer.getState() == TransferState.COMPLETED) {
-                  Authorization captured = auth.capture(attempt.amount(), attempt.finalCapture());
-                  ledger.captureHold(
-                      runId,
-                      auth.from(),
-                      auth.to(),
-                      new Money(attempt.amount(), auth.money().currency()),
-                      new Money(captured.voidedAmount(), auth.money().currency()),
-                      attempt.transferId(),
-                      attempt.transferId() + ":hold-capture",
-                      now,
-                      "Card authorization capture " + id);
-                  auth = captured;
-                  repository.update(runId, auth, wallClock.instant());
-                }
-                repository.outcome(attempt, transfer.getState().name());
-                recordEvent(runId, id, transfer.getState().name(), null, null, null, null, now);
-                if (transfer.getState().isTerminal()
-                    && auth.state().isOpen()
-                    && (!now.isBefore(auth.expiresAt()) || repository.expiryDue(runId, id))) {
-                  Instant expiredAt = now.isBefore(auth.expiresAt()) ? auth.expiresAt() : now;
-                  auth = expireLocked(runId, auth, expiredAt);
-                }
-              }
-              AuthorizationResponse body = response(runId, auth, transfer);
-              repository.recordResponse(runId, id, attempt.key(), writeJson(body));
-              return new Settlement(transfer, body);
+              if (!repository.claim(current, owner, bootId)) throw busy(current);
+              return current;
             });
-    // A clock advance during settlement may have observed the pending attempt. Check again after
-    // commit.
-    Instant after = virtualClock.now();
-    if (expire(runId, id, after)) {
-      cancel(runId, id);
+    if (attempt == null) {
+      if (resolving) return new Settlement(transfers.get(original.transferId()), null);
+      return new Settlement(
+          null, readResponse(repository.event(runId, id, original.key()).orElseThrow().response()));
     }
+
+    Settlement result;
+    try {
+      Authorization auth = requireAuthorization(runId, id, false);
+      Instant now = virtualClock.now();
+      Transfer transfer =
+          transfers.settle(
+              attempt.transferId(),
+              auth.networkId(),
+              new CreateTransferRequest(
+                  dto(auth.from()),
+                  dto(auth.to()),
+                  new MoneyDto(attempt.amount().toPlainString(), auth.money().currency()),
+                  id),
+              now);
+      // Never acquire the virtual clock lock while holding a database row (ADR 0004).
+      Instant afterIo = virtualClock.now();
+      result = transactions.execute(status -> finish(attempt, owner, auth, transfer, now, afterIo));
+    } catch (RuntimeException | Error failure) {
+      // A failed final transaction leaves the original attempt and transfer evidence recoverable.
+      try {
+        repository.release(attempt, owner);
+      } catch (RuntimeException cleanup) {
+        failure.addSuppressed(cleanup);
+      }
+      throw failure;
+    }
+    if (expire(runId, id, virtualClock.now())) cancel(runId, id);
     return result;
+  }
+
+  private Settlement finish(
+      Capture attempt,
+      UUID owner,
+      Authorization before,
+      Transfer transfer,
+      Instant now,
+      Instant afterIo) {
+    String runId = attempt.runId();
+    String id = attempt.authorizationId();
+    Authorization auth = requireAuthorization(runId, id, true);
+    // Compare the owner generation and the authorization snapshot under lock. The expiry_due
+    // flag can legitimately change while the participant is processing.
+    if (!auth.equals(before)
+        || !transfers.lockVersion(runId, transfer)
+        || !repository.finish(attempt, owner, transfer.getState().name())) {
+      throw busy(attempt);
+    }
+    if (transfer.getState() == TransferState.COMPLETED) {
+      Authorization captured = auth.capture(attempt.amount(), attempt.finalCapture());
+      ledger.captureHold(
+          runId,
+          auth.from(),
+          auth.to(),
+          new Money(attempt.amount(), auth.money().currency()),
+          new Money(captured.voidedAmount(), auth.money().currency()),
+          attempt.transferId(),
+          attempt.transferId() + ":hold-capture",
+          now,
+          "Card authorization capture " + id);
+      auth = captured;
+      repository.update(runId, auth, wallClock.instant());
+    }
+    recordEvent(runId, id, transfer.getState().name(), null, null, null, null, now);
+    if (transfer.getState().isTerminal()
+        && auth.state().isOpen()
+        && (!afterIo.isBefore(auth.expiresAt()) || repository.expiryDue(runId, id))) {
+      auth =
+          expireLocked(
+              runId, auth, afterIo.isBefore(auth.expiresAt()) ? auth.expiresAt() : afterIo);
+    }
+    AuthorizationResponse body = response(runId, auth, transfer);
+    repository.recordResponse(runId, id, attempt.key(), writeJson(body));
+    return new Settlement(transfer, body);
+  }
+
+  private static AuthorizationException busy(Capture attempt) {
+    return new AuthorizationException(
+        409,
+        RECONCILIATION_REQUIRED.code(),
+        "Capture ownership changed. Resolve transfer " + attempt.transferId(),
+        attempt.transferId());
   }
 
   private static boolean isDefinitive(String outcome) {

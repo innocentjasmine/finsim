@@ -10,6 +10,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.jayway.jsonpath.JsonPath;
+import com.zaxxer.hikari.HikariDataSource;
 import io.github.mhnuk2007.finsim.authorization.AuthorizationDtos.AuthorizationResponse;
 import io.github.mhnuk2007.finsim.authorization.AuthorizationDtos.AuthorizeRequest;
 import io.github.mhnuk2007.finsim.authorization.AuthorizationDtos.CaptureRequest;
@@ -40,19 +41,23 @@ import java.net.http.HttpResponse;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Import(TestcontainersConfiguration.class)
@@ -60,6 +65,8 @@ class AuthorizationLifecycleIntegrationTests {
   private static final AccountRef CARDHOLDER = AccountRef.of("bank-a", "ACC-1");
   private static final String AUTHORIZATIONS = "/api/v1/authorizations";
 
+  @Autowired JdbcTemplate jdbc;
+  @Autowired HikariDataSource pool;
   @Autowired AuthorizationService authorizations;
   @Autowired SimulationLifecycleService lifecycle;
   @Autowired VirtualClockService clock;
@@ -196,6 +203,8 @@ class AuthorizationLifecycleIntegrationTests {
       assertThat(authorizations.get(id).voidedAmount()).isEqualTo("120.00000000");
       assertThat(balance().reservedBalance()).isZero();
       assertHoldCapture(runId(), submitted.captureTransferId());
+      assertThat(authorizations.capture(id, "capture-001", new CaptureRequest("80", false)))
+          .isEqualTo(submitted);
       verify(participant, times(2)).applyLeg(anyString(), anyString(), any());
     }
   }
@@ -268,6 +277,7 @@ class AuthorizationLifecycleIntegrationTests {
         .containsExactlyInAnyOrder(
             retried.captureTransferId() + "-debit", retried.captureTransferId() + "-credit");
     assertHoldCapture(runId(), retried.captureTransferId());
+    verify(participant, times(2)).applyLeg(anyString(), anyString(), any());
     assertThat(ledger.auditRunBalances(runId()).discrepancies()).isEmpty();
   }
 
@@ -303,6 +313,158 @@ class AuthorizationLifecycleIntegrationTests {
               ex -> assertThat(ex.code()).isEqualTo("AUTHORIZATION_EXPIRED"));
     }
     assertHoldCapture(originalRun, partiallyCaptured.captureTransferId());
+  }
+
+  @Test
+  void retriesAndResolveShareOneOwnerWithoutHoldingAConnectionDuringIo() throws Exception {
+    String id = authorize("PT2H");
+    var request = new CaptureRequest("80", false);
+    var entered = new CountDownLatch(1);
+    var resume = new CountDownLatch(1);
+    var transactionSeen = new AtomicBoolean();
+    var tx = new AtomicReference<String>();
+    when(participant.applyLeg(anyString(), anyString(), any()))
+        .thenAnswer(
+            call -> {
+              if (TransactionSynchronizationManager.isActualTransactionActive()) {
+                transactionSeen.set(true);
+              }
+              var leg = call.getArgument(2, ParticipantClient.LegRequestPayload.class);
+              if (leg.direction().equals("DEBIT")) {
+                tx.set(leg.transactionId());
+                entered.countDown();
+                assertThat(resume.await(20, TimeUnit.SECONDS)).isTrue();
+              }
+              return PaymentCallOutcome.completed(call.getArgument(1));
+            });
+
+    try (var threads = Executors.newVirtualThreadPerTaskExecutor()) {
+      var first = threads.submit(() -> authorizations.capture(id, "capture-001", request));
+      try {
+        assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
+        assertThat(pool.getHikariPoolMXBean().getActiveConnections()).isZero();
+        var duplicate = threads.submit(() -> authorizations.capture(id, "capture-001", request));
+        var resolver = threads.submit(() -> transfers.resolveTransfer(tx.get()));
+        assertThatThrownBy(() -> authorizations.voidAuthorization(id, "void-pending"))
+            .isInstanceOfSatisfying(
+                AuthorizationException.class, e -> assertThat(e.transferId()).isEqualTo(tx.get()));
+        assertThatThrownBy(() -> authorizations.capture(id, "capture-002", request))
+            .isInstanceOfSatisfying(
+                AuthorizationException.class,
+                e -> assertThat(e.code()).isEqualTo("RECONCILIATION_REQUIRED"));
+        assertThatThrownBy(
+                () -> authorizations.capture(id, "capture-001", new CaptureRequest("79", false)))
+            .isInstanceOfSatisfying(
+                AuthorizationException.class,
+                e -> assertThat(e.code()).isEqualTo("IDEMPOTENCY_CONFLICT"));
+        assertThat(balance().reservedBalance()).isEqualByComparingTo("200");
+        assertThat(ledger.listEntriesForTransaction(runId(), tx.get())).isEmpty();
+        resume.countDown();
+        var result = first.get(15, TimeUnit.SECONDS);
+        assertThat(duplicate.get(15, TimeUnit.SECONDS)).isEqualTo(result);
+        assertThat(resolver.get(15, TimeUnit.SECONDS).getState())
+            .isEqualTo(TransferState.COMPLETED);
+        assertThat(result.state()).isEqualTo(AuthorizationState.PARTIALLY_CAPTURED);
+        assertThat(result.captureTransferIds()).containsExactly(tx.get());
+      } finally {
+        resume.countDown();
+      }
+    }
+    assertThat(transactionSeen).isFalse();
+    assertThat(balance().settledBalance()).isEqualByComparingTo("920");
+    assertThat(balance().reservedBalance()).isEqualByComparingTo("120");
+    assertHoldCapture(runId(), tx.get());
+    verify(participant, times(2)).applyLeg(anyString(), anyString(), any());
+  }
+
+  @Test
+  void interruptionAfterRemoteCreditRecoversFromEvidenceWithoutRedispatch() {
+    String id = authorize("PT2H");
+    Set<String> applied = ConcurrentHashMap.newKeySet();
+    when(participant.applyLeg(anyString(), anyString(), any()))
+        .thenAnswer(
+            call -> {
+              String key = call.getArgument(1);
+              assertThat(applied.add(key)).isTrue();
+              if (key.endsWith("-credit"))
+                throw new IllegalStateException("interrupted after credit");
+              return PaymentCallOutcome.completed(key);
+            });
+    assertThatThrownBy(() -> authorizations.capture(id, "capture-001", null))
+        .hasMessage("interrupted after credit");
+    String tx =
+        applied.stream()
+            .filter(k -> k.endsWith("-credit"))
+            .findFirst()
+            .orElseThrow()
+            .replace("-credit", "");
+    assertThat(transfers.getTransfer(tx).getState()).isEqualTo(TransferState.IN_PROGRESS);
+    assertThat(balance().reservedBalance()).isEqualByComparingTo("200");
+    assertThat(ledger.listEntriesForTransaction(runId(), tx)).isEmpty();
+    when(participant.queryLegStatus(anyString(), anyString(), anyString()))
+        .thenAnswer(
+            call -> {
+              assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+              assertThat(call.getArgument(1, String.class)).isEqualTo(tx);
+              return Optional.of(
+                  new LegResponsePayload(
+                      tx, call.getArgument(2), "COMPLETED", null, "applied", "SYNTHETIC"));
+            });
+    assertThat(transfers.resolveTransfer(tx).getState()).isEqualTo(TransferState.COMPLETED);
+    var replay = authorizations.capture(id, "capture-001", null);
+    assertThat(replay.captureTransferIds()).containsExactly(tx);
+    assertThat(replay.state()).isEqualTo(AuthorizationState.CAPTURED);
+    assertThat(balance().reservedBalance()).isZero();
+    assertThat(balance().settledBalance()).isEqualByComparingTo("800");
+    assertHoldCapture(runId(), tx);
+    verify(participant, times(2)).applyLeg(anyString(), anyString(), any());
+    verify(participant, times(2)).queryLegStatus(anyString(), anyString(), anyString());
+  }
+
+  @Test
+  void staleOwnerCannotPublishAndNextBootCanFinishTheDurableTransfer() {
+    String id = authorize("PT2H");
+    var tx = new AtomicReference<String>();
+    UUID replacement = UUID.randomUUID();
+    when(participant.applyLeg(anyString(), anyString(), any()))
+        .thenAnswer(
+            call -> {
+              var leg = call.getArgument(2, ParticipantClient.LegRequestPayload.class);
+              if (leg.direction().equals("CREDIT")) {
+                tx.set(leg.transactionId());
+                assertThat(
+                        jdbc.update(
+                            "update authorization_captures set settlement_owner=? where"
+                                + " transfer_id=? and settlement_owner is not null",
+                            replacement,
+                            tx.get()))
+                    .isOne();
+              }
+              return PaymentCallOutcome.completed(call.getArgument(1));
+            });
+    assertThatThrownBy(() -> authorizations.capture(id, "capture-001", null))
+        .isInstanceOfSatisfying(
+            AuthorizationException.class,
+            e -> assertThat(e.code()).isEqualTo("RECONCILIATION_REQUIRED"));
+    assertThat(balance().reservedBalance()).isEqualByComparingTo("200");
+    assertThat(ledger.listEntriesForTransaction(runId(), tx.get())).isEmpty();
+    // Cleanup from the failed worker must not clear the new owner's live claim.
+    assertThatThrownBy(() -> transfers.resolveTransfer(tx.get()))
+        .isInstanceOfSatisfying(
+            AuthorizationException.class, e -> assertThat(e.transferId()).isEqualTo(tx.get()));
+    assertThat(
+            jdbc.update(
+                "update authorization_captures set settlement_boot='previous-boot' where"
+                    + " transfer_id=? and settlement_owner=?",
+                tx.get(),
+                replacement))
+        .isOne();
+    assertThat(transfers.resolveTransfer(tx.get()).getState()).isEqualTo(TransferState.COMPLETED);
+    assertThat(authorizations.capture(id, "capture-001", null).captureTransferIds())
+        .containsExactly(tx.get());
+    assertThat(balance().reservedBalance()).isZero();
+    assertHoldCapture(runId(), tx.get());
+    verify(participant, times(2)).applyLeg(anyString(), anyString(), any());
   }
 
   private HttpResponse<String> post(String path, String key, String body) throws Exception {

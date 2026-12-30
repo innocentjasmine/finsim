@@ -305,6 +305,37 @@ describe("operator bearer token & Read-Only guard integration (#214)", () => {
     expect((init.headers as Record<string, string>).Authorization).toBeUndefined();
   });
 
+  it("falls back without throwing when reading localStorage is denied", async () => {
+    vi.resetModules();
+    const client = await import("./client");
+    vi.stubGlobal("window", {
+      get localStorage(): Storage {
+        throw new DOMException("Storage access denied", "SecurityError");
+      },
+    });
+
+    expect(client.setStoredApiBaseUrl("https://finsim.example.com")).toBe(false);
+    expect(client.getStoredApiBaseUrl()).toBe("https://finsim.example.com");
+  });
+
+  it("keeps the API base URL session-only when writing localStorage is denied", async () => {
+    vi.resetModules();
+    let client = await import("./client");
+    const readableStorage = createMockStorage();
+    readableStorage.setItem = () => {
+      throw new DOMException("Quota exceeded", "QuotaExceededError");
+    };
+    vi.stubGlobal("window", { localStorage: readableStorage });
+
+    expect(client.setStoredApiBaseUrl("https://finsim.example.com")).toBe(false);
+    expect(client.getStoredApiBaseUrl()).toBe("https://finsim.example.com");
+
+    // A page refresh reloads the module; the unsaved URL must not come back.
+    vi.resetModules();
+    client = await import("./client");
+    expect(client.getStoredApiBaseUrl()).toBe("");
+  });
+
   it("stores operator token only in sessionStorage/memory and never in localStorage", () => {
     const localMock = createMockStorage();
     const sessionMock = createMockStorage();

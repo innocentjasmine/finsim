@@ -1,0 +1,138 @@
+{
+  "schemaVersion": "1.0",
+  "purpose": "ILLUSTRATIVE",
+  "candidateRevision": "example-build-A",
+  "testRevision": "example-test-A",
+  "definition": {
+    "caseId": "FC-024",
+    "branch": "lost-reversal",
+    "profile": "example-checkpoint-subset",
+    "revision": "2",
+    "definitionRef": "example:fc024-plan-v2",
+    "fixture": {
+      "id": "checkout-F",
+      "revision": "example-1",
+      "seed": "20261228",
+      "reference": "example:fixture:F"
+    },
+    "objectives": [
+      "RECOVERY",
+      "FULFILMENT_SAFETY"
+    ],
+    "systemUnderTest": [
+      "platform",
+      "worker",
+      "store"
+    ],
+    "interruption": "PROCESS_TERMINATION",
+    "recovery": "ORIGINAL_OPERATION",
+    "outcomeCheck": "resolved-state"
+  },
+  "components": [
+    {
+      "id": "buyer",
+      "roles": [
+        "PARTICIPANT"
+      ],
+      "implementation": "JAVA",
+      "revision": "example-v1",
+      "behaviorProfile": "LOST_REVERSAL_REPLY",
+      "processGroup": "buyer-jvm",
+      "persistence": "MEMORY",
+      "storeGroup": "none",
+      "capabilities": [
+        "debit",
+        "reversal",
+        "status"
+      ],
+      "resetPolicy": "FRESH_PROCESS"
+    },
+    {
+      "id": "seller",
+      "roles": [
+        "PARTICIPANT"
+      ],
+      "implementation": "PYTHON",
+      "revision": "example-v1",
+      "behaviorProfile": "CREDIT_REJECTION",
+      "processGroup": "seller-py",
+      "persistence": "MEMORY",
+      "storeGroup": "none",
+      "capabilities": [
+        "credit",
+        "status"
+      ],
+      "resetPolicy": "FRESH_PROCESS"
+    },
+    {
+      "id": "platform",
+      "roles": [
+        "PLATFORM",
+        "LEDGER"
+      ],
+      "implementation": "SPRING_BOOT",
+      "revision": "example-v1",
+      "behaviorProfile": "REFERENCE",
+      "processGroup": "api-jvm",
+      "persistence": "POSTGRESQL",
+      "storeGroup": "platform-db",
+      "capabilities": [
+        "transfer",
+        "hold",
+        "journal"
+      ],
+      "resetPolicy": "PRESERVE"
+    },
+    {
+      "id": "worker",
+      "roles": [
+        "WORKER"
+      ],
+      "implementation": "JAVA",
+      "revision": "example-v1",
+      "behaviorProfile": "REFERENCE",
+      "processGroup": "worker-jvm",
+      "persistence": "POSTGRESQL",
+      "storeGroup": "platform-db",
+      "capabilities": [
+        "recovery"
+      ],
+      "resetPolicy": "PRESERVE"
+    },
+    {
+      "id": "store",
+      "roles": [
+        "MERCHANT"
+      ],
+      "implementation": "SPRING_BOOT",
+      "revision": "example-v1",
+      "behaviorProfile": "REFERENCE",
+      "processGroup": "store-jvm",
+      "persistence": "POSTGRESQL",
+      "storeGroup": "store-db",
+      "capabilities": [
+        "inbox",
+        "fulfilment"
+      ],
+      "resetPolicy": "PRESERVE"
+    },
+    {
+      "id": "probe",
+      "roles": [
+        "OBSERVER"
+      ],
+      "implementation": "HARNESS",
+      "revision": "example-v1",
+      "behaviorProfile": "READ_ONLY",
+      "processGroup": "observer",
+      "persistence": "MEMORY",
+      "storeGroup": "none",
+      "capabilities": [
+        "process",
+        "continuity"
+      ],
+      "resetPolicy": "FRESH_PROCESS"
+    }
+  ],
+  "verdict": "UNRUN"
+}

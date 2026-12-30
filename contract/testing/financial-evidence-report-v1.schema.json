@@ -1,0 +1,1191 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "FinSim financial evidence report v1 (proposed)",
+  "description": "One planned or executed branch. Parse original UTF-8 with unique keys and canonical nonnegative integer tokens before validating. Then recompute evidence and verdicts under the trusted plan. See docs/testing/financial-evidence-report.md.",
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$",
+      "not": {
+        "pattern": "[^A-Za-z0-9._:/@+-]"
+      }
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991,
+      "description": "Raw token must match 0|[1-9][0-9]* in full. Enforce before numeric conversion, including for generations and attempt numbers."
+    },
+    "amount": {
+      "type": "string",
+      "pattern": "^-?(0|[1-9][0-9]{0,13})\\.[0-9]{8}$",
+      "allOf": [
+        {
+          "not": {
+            "const": "-0.00000000"
+          }
+        },
+        {
+          "not": {
+            "pattern": "[^0-9.\\-]"
+          }
+        }
+      ]
+    },
+    "currency": {
+      "type": "string",
+      "pattern": "^[A-Z]{3}$",
+      "maxLength": 3
+    },
+    "component": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "roles": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "PLATFORM",
+              "PARTICIPANT",
+              "MERCHANT",
+              "RECEIVER",
+              "DRIVER",
+              "OBSERVER",
+              "WORKER",
+              "LEDGER"
+            ]
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "implementation": {
+          "$ref": "#/$defs/id"
+        },
+        "revision": {
+          "$ref": "#/$defs/id"
+        },
+        "behaviorProfile": {
+          "$ref": "#/$defs/id"
+        },
+        "processGroup": {
+          "$ref": "#/$defs/id"
+        },
+        "persistence": {
+          "$ref": "#/$defs/id"
+        },
+        "storeGroup": {
+          "$ref": "#/$defs/id"
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/id"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "resetPolicy": {
+          "$ref": "#/$defs/id"
+        }
+      },
+      "required": [
+        "id",
+        "roles",
+        "implementation",
+        "revision",
+        "behaviorProfile",
+        "processGroup",
+        "persistence",
+        "storeGroup",
+        "capabilities",
+        "resetPolicy"
+      ]
+    },
+    "fixture": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "revision": {
+          "$ref": "#/$defs/id"
+        },
+        "seed": {
+          "$ref": "#/$defs/id"
+        },
+        "reference": {
+          "$ref": "#/$defs/id"
+        }
+      },
+      "required": [
+        "id",
+        "revision",
+        "seed",
+        "reference"
+      ]
+    },
+    "spec": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "caseId": {
+          "$ref": "#/$defs/id"
+        },
+        "branch": {
+          "$ref": "#/$defs/id"
+        },
+        "profile": {
+          "$ref": "#/$defs/id"
+        },
+        "revision": {
+          "$ref": "#/$defs/id"
+        },
+        "definitionRef": {
+          "$ref": "#/$defs/id"
+        },
+        "fixture": {
+          "$ref": "#/$defs/fixture"
+        },
+        "objectives": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/id"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "systemUnderTest": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/id"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "interruption": {
+          "enum": [
+            "NONE",
+            "SIMULATED_FAILURE",
+            "PROCESS_TERMINATION"
+          ]
+        },
+        "recovery": {
+          "enum": [
+            "NONE",
+            "ORIGINAL_OPERATION",
+            "ISOLATED_REPLAY",
+            "RECORDED_REPLAY"
+          ]
+        },
+        "outcomeCheck": {
+          "$ref": "#/$defs/id"
+        },
+        "predicates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/predicate"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "caseId",
+        "branch",
+        "profile",
+        "revision",
+        "definitionRef",
+        "fixture",
+        "objectives",
+        "systemUnderTest",
+        "interruption",
+        "recovery"
+      ]
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "componentId": {
+          "$ref": "#/$defs/id"
+        },
+        "method": {
+          "enum": [
+            "AUTHORIZED_TEST_PROBE",
+            "PUBLIC_API",
+            "EVENT_LOG",
+            "PROCESS_SUPERVISOR",
+            "READ_ONLY_SNAPSHOT",
+            "RECORDED_ARTIFACT"
+          ]
+        },
+        "boundary": {
+          "enum": [
+            "IN_PROCESS",
+            "SEPARATE_PROCESS",
+            "EXTERNAL_SERVICE",
+            "RECORDED"
+          ]
+        }
+      },
+      "required": [
+        "componentId",
+        "method",
+        "boundary"
+      ],
+      "description": "Intended origin when missing, actual origin when observed. Resolve against the authorized source for this assertion in the trusted plan."
+    },
+    "attempt": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "executionId": {
+          "$ref": "#/$defs/id"
+        },
+        "number": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "priorExecutionId": {
+          "$ref": "#/$defs/id"
+        },
+        "environment": {
+          "$ref": "#/$defs/id"
+        },
+        "runId": {
+          "$ref": "#/$defs/id"
+        },
+        "generation": {
+          "$ref": "#/$defs/count"
+        },
+        "workflowRef": {
+          "$ref": "#/$defs/id"
+        },
+        "diagnosticsRef": {
+          "$ref": "#/$defs/id"
+        },
+        "evaluator": {
+          "$ref": "#/$defs/evaluator"
+        },
+        "artifacts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/artifact"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "executionId",
+        "number",
+        "environment",
+        "runId",
+        "generation",
+        "workflowRef",
+        "evaluator",
+        "artifacts"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "number": {
+                "const": 1
+              }
+            },
+            "required": [
+              "number"
+            ]
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "priorExecutionId"
+                  ]
+                }
+              ]
+            }
+          },
+          "else": {
+            "required": [
+              "priorExecutionId"
+            ]
+          }
+        }
+      ]
+    },
+    "verdict": {
+      "enum": [
+        "PASS",
+        "FAIL",
+        "INCOMPLETE",
+        "UNRUN"
+      ]
+    },
+    "restart": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/id"
+        },
+        "barrier": {
+          "$ref": "#/$defs/id"
+        },
+        "beforeIncarnation": {
+          "$ref": "#/$defs/id"
+        },
+        "afterIncarnation": {
+          "$ref": "#/$defs/id"
+        },
+        "storeBefore": {
+          "$ref": "#/$defs/id"
+        },
+        "storeAfter": {
+          "$ref": "#/$defs/id"
+        },
+        "runBefore": {
+          "$ref": "#/$defs/id"
+        },
+        "runAfter": {
+          "$ref": "#/$defs/id"
+        },
+        "generationBefore": {
+          "$ref": "#/$defs/count"
+        },
+        "generationAfter": {
+          "$ref": "#/$defs/count"
+        },
+        "operationBefore": {
+          "$ref": "#/$defs/id"
+        },
+        "operationAfter": {
+          "$ref": "#/$defs/id"
+        },
+        "resetObserved": {
+          "type": "boolean"
+        },
+        "retainedRecords": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/id"
+          },
+          "uniqueItems": true,
+          "description": "Only records independently confirmed present. The plan requires a recordPresent FLAG check per selected record, including unavailable reads."
+        },
+        "proofRef": {
+          "$ref": "#/$defs/id"
+        }
+      },
+      "required": [
+        "target",
+        "barrier",
+        "beforeIncarnation",
+        "afterIncarnation",
+        "storeBefore",
+        "storeAfter",
+        "runBefore",
+        "runAfter",
+        "generationBefore",
+        "generationAfter",
+        "operationBefore",
+        "operationAfter",
+        "resetObserved",
+        "retainedRecords",
+        "proofRef"
+      ]
+    },
+    "observation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "availability": {
+          "enum": [
+            "OBSERVED",
+            "UNAVAILABLE",
+            "NOT_COLLECTED"
+          ]
+        },
+        "source": {
+          "$ref": "#/$defs/source"
+        },
+        "value": {},
+        "evidenceRef": {
+          "$ref": "#/$defs/id"
+        },
+        "reason": {
+          "$ref": "#/$defs/id"
+        }
+      },
+      "required": [
+        "availability",
+        "source"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "availability": {
+                "const": "OBSERVED"
+              }
+            },
+            "required": [
+              "availability"
+            ]
+          },
+          "then": {
+            "required": [
+              "value",
+              "evidenceRef"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "reason"
+                  ]
+                }
+              ]
+            }
+          },
+          "else": {
+            "required": [
+              "reason"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "value"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "check": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "checkpoint": {
+          "$ref": "#/$defs/id"
+        },
+        "metric": {
+          "$ref": "#/$defs/id"
+        },
+        "subject": {
+          "$ref": "#/$defs/id"
+        },
+        "kind": {
+          "enum": [
+            "COUNT",
+            "MONEY",
+            "STATE",
+            "FLAG"
+          ]
+        },
+        "currency": {
+          "$ref": "#/$defs/currency"
+        },
+        "expected": {},
+        "observed": {
+          "$ref": "#/$defs/observation"
+        },
+        "result": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "INCOMPLETE"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "checkpoint",
+        "metric",
+        "subject",
+        "kind",
+        "expected",
+        "observed",
+        "result"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "MONEY"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "currency"
+            ]
+          },
+          "else": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "currency"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "COUNT"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "expected": {
+                "$ref": "#/$defs/count"
+              },
+              "observed": {
+                "properties": {
+                  "value": {
+                    "$ref": "#/$defs/count"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "MONEY"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "expected": {
+                "$ref": "#/$defs/amount"
+              },
+              "observed": {
+                "properties": {
+                  "value": {
+                    "$ref": "#/$defs/amount"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "STATE"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "expected": {
+                "$ref": "#/$defs/id"
+              },
+              "observed": {
+                "properties": {
+                  "value": {
+                    "$ref": "#/$defs/id"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "FLAG"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "expected": {
+                "type": "boolean"
+              },
+              "observed": {
+                "properties": {
+                  "value": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "result": {
+                "const": "INCOMPLETE"
+              }
+            },
+            "required": [
+              "result"
+            ]
+          },
+          "then": {
+            "properties": {
+              "observed": {
+                "properties": {
+                  "availability": {
+                    "enum": [
+                      "UNAVAILABLE",
+                      "NOT_COLLECTED"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "observed": {
+                "properties": {
+                  "availability": {
+                    "const": "OBSERVED"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "evaluator": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "version": {
+          "$ref": "#/$defs/id"
+        },
+        "ruleset": {
+          "$ref": "#/$defs/id"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "ruleset"
+      ]
+    },
+    "artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "path": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]*(/[A-Za-z0-9_][A-Za-z0-9_.-]*)*$",
+          "maxLength": 240,
+          "not": {
+            "pattern": "[^A-Za-z0-9_./-]"
+          }
+        },
+        "mediaType": {
+          "$ref": "#/$defs/id"
+        },
+        "producer": {
+          "$ref": "#/$defs/id"
+        },
+        "revision": {
+          "$ref": "#/$defs/id"
+        }
+      },
+      "required": [
+        "id",
+        "path",
+        "mediaType",
+        "producer",
+        "revision"
+      ]
+    },
+    "predicate": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "revision": {
+          "$ref": "#/$defs/id"
+        },
+        "inputs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/id"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "id",
+        "revision",
+        "inputs"
+      ]
+    },
+    "executionLabel": {
+      "not": {
+        "pattern": "^([Ee][Xx][Aa][Mm][Pp][Ll][Ee](:|-|$)|[Ii][Ll][Ll][Uu][Ss][Tt][Rr][Aa][Tt][Ii][Vv][Ee]$)"
+      }
+    }
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": {
+      "const": "1.0"
+    },
+    "purpose": {
+      "enum": [
+        "ILLUSTRATIVE",
+        "EXECUTION_EVIDENCE"
+      ]
+    },
+    "candidateRevision": {
+      "$ref": "#/$defs/id"
+    },
+    "testRevision": {
+      "$ref": "#/$defs/id"
+    },
+    "definition": {
+      "$ref": "#/$defs/spec"
+    },
+    "components": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/component"
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "verdict": {
+      "$ref": "#/$defs/verdict"
+    },
+    "attempt": {
+      "$ref": "#/$defs/attempt"
+    },
+    "checks": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/check"
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "restart": {
+      "$ref": "#/$defs/restart"
+    },
+    "restartMissingReason": {
+      "$ref": "#/$defs/id"
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "purpose",
+    "candidateRevision",
+    "testRevision",
+    "definition",
+    "components",
+    "verdict"
+  ],
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "verdict": {
+            "const": "UNRUN"
+          }
+        },
+        "required": [
+          "verdict"
+        ]
+      },
+      "then": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "attempt"
+              ]
+            },
+            {
+              "required": [
+                "checks"
+              ]
+            },
+            {
+              "required": [
+                "restart"
+              ]
+            },
+            {
+              "required": [
+                "restartMissingReason"
+              ]
+            }
+          ]
+        }
+      },
+      "else": {
+        "required": [
+          "attempt",
+          "checks"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "verdict": {
+            "enum": [
+              "PASS",
+              "FAIL",
+              "INCOMPLETE"
+            ]
+          },
+          "definition": {
+            "properties": {
+              "interruption": {
+                "const": "PROCESS_TERMINATION"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "oneOf": [
+          {
+            "required": [
+              "restart"
+            ]
+          },
+          {
+            "required": [
+              "restartMissingReason"
+            ]
+          }
+        ]
+      },
+      "else": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "restart"
+              ]
+            },
+            {
+              "required": [
+                "restartMissingReason"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "verdict": {
+            "const": "PASS"
+          }
+        },
+        "required": [
+          "verdict"
+        ]
+      },
+      "then": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "restartMissingReason"
+              ]
+            }
+          ]
+        },
+        "properties": {
+          "checks": {
+            "items": {
+              "properties": {
+                "result": {
+                  "const": "PASS"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "verdict": {
+            "const": "FAIL"
+          }
+        },
+        "required": [
+          "verdict"
+        ]
+      },
+      "then": {
+        "required": [
+          "attempt"
+        ],
+        "properties": {
+          "attempt": {
+            "required": [
+              "diagnosticsRef"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "verdict": {
+            "const": "INCOMPLETE"
+          }
+        },
+        "required": [
+          "verdict"
+        ]
+      },
+      "then": {
+        "properties": {
+          "checks": {
+            "items": {
+              "properties": {
+                "result": {
+                  "enum": [
+                    "PASS",
+                    "INCOMPLETE"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "definition": {
+            "properties": {
+              "recovery": {
+                "enum": [
+                  "ISOLATED_REPLAY",
+                  "RECORDED_REPLAY"
+                ]
+              }
+            }
+          }
+        },
+        "required": [
+          "definition"
+        ]
+      },
+      "then": {
+        "properties": {
+          "definition": {
+            "properties": {
+              "interruption": {
+                "enum": [
+                  "NONE",
+                  "SIMULATED_FAILURE"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "purpose": {
+            "const": "EXECUTION_EVIDENCE"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "candidateRevision": {
+            "$ref": "#/$defs/executionLabel"
+          },
+          "testRevision": {
+            "$ref": "#/$defs/executionLabel"
+          },
+          "definition": {
+            "properties": {
+              "profile": {
+                "$ref": "#/$defs/executionLabel"
+              },
+              "revision": {
+                "$ref": "#/$defs/executionLabel"
+              },
+              "definitionRef": {
+                "$ref": "#/$defs/executionLabel"
+              },
+              "fixture": {
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/executionLabel"
+                  },
+                  "revision": {
+                    "$ref": "#/$defs/executionLabel"
+                  },
+                  "reference": {
+                    "$ref": "#/$defs/executionLabel"
+                  }
+                }
+              },
+              "predicates": {
+                "items": {
+                  "properties": {
+                    "id": {
+                      "$ref": "#/$defs/executionLabel"
+                    },
+                    "revision": {
+                      "$ref": "#/$defs/executionLabel"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "components": {
+            "items": {
+              "properties": {
+                "implementation": {
+                  "$ref": "#/$defs/executionLabel"
+                },
+                "revision": {
+                  "$ref": "#/$defs/executionLabel"
+                },
+                "behaviorProfile": {
+                  "$ref": "#/$defs/executionLabel"
+                }
+              }
+            }
+          },
+          "attempt": {
+            "properties": {
+              "environment": {
+                "$ref": "#/$defs/executionLabel"
+              },
+              "executionId": {
+                "$ref": "#/$defs/executionLabel"
+              },
+              "priorExecutionId": {
+                "$ref": "#/$defs/executionLabel"
+              },
+              "diagnosticsRef": {
+                "$ref": "#/$defs/executionLabel"
+              },
+              "workflowRef": {
+                "$ref": "#/$defs/executionLabel"
+              },
+              "artifacts": {
+                "items": {
+                  "properties": {
+                    "id": {
+                      "$ref": "#/$defs/executionLabel"
+                    },
+                    "revision": {
+                      "$ref": "#/$defs/executionLabel"
+                    }
+                  }
+                }
+              },
+              "evaluator": {
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/executionLabel"
+                  },
+                  "version": {
+                    "$ref": "#/$defs/executionLabel"
+                  },
+                  "ruleset": {
+                    "$ref": "#/$defs/executionLabel"
+                  }
+                }
+              }
+            }
+          },
+          "checks": {
+            "items": {
+              "properties": {
+                "observed": {
+                  "properties": {
+                    "evidenceRef": {
+                      "$ref": "#/$defs/executionLabel"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "restart": {
+            "properties": {
+              "proofRef": {
+                "$ref": "#/$defs/executionLabel"
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

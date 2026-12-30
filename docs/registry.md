@@ -7,7 +7,7 @@ The registry knows which institutions exist, what they declared they can do, whe
 - **Institution:** an independently owned service (`id`, `name`, `type`, `baseUrl`, declared `capabilities` — `BANK`, `MERCHANT`, `PAYMENT_GATEWAY`, `ATM`, or `CUSTOM`). Registering one does not run any of its code; FinSim only calls its contract endpoints.
 - **Capability:** `ACCOUNT_DEBIT`, `ACCOUNT_CREDIT`, `STATUS_QUERY`, `CASH_DISPENSE`. FinSim routes a call only to an institution that declared the matching capability.
 - **Network:** a controlled environment with member institutions and currencies. The seeded network is `sandbox` (USD only); custom networks can be created through the API or CLI.
-- **Scheme:** the rules a network applies. Milestone 1 has one hardcoded scheme, `sandbox-v1`, with one workflow, `wf.transfer.v1` (debit, then credit).
+- **Scheme:** the rules a network applies. Currently there is one hardcoded scheme, `sandbox-v1`, with one workflow, `wf.transfer.v1` (debit, then credit).
 
 Everything is labeled `"provenance": "SYNTHETIC"`.
 
@@ -73,7 +73,7 @@ The shared production administration guard uses `finsim.platform.admin-enabled`
 
 ## CLI
 
-These examples assume administration is enabled and both the API and your bank run on the host. For Compose, use the [service address](#seed-data) visible to the API. The operator token setting above belongs to the server. The CLI does not send it yet ([#280](https://github.com/mhnuk2007/finsim/issues/280)).
+These examples assume administration is enabled and both the API and your bank run on the host. For Compose, use the [service address](#seed-data) visible to the API. When the server requires an operator token, pass `--admin-token <token>` or set `FINSIM_ADMIN_TOKEN`.
 
 ```bash
 finsim register --id my-bank --name "My Bank" --base-url http://localhost:9100 \

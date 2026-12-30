@@ -1,4 +1,4 @@
-import { DemoApiError, demoEngine } from "@/mocks/demoEngine";
+import { bindDemoChange, DemoApiError, demoEngine } from "@/mocks/demoEngine";
 import { emitApiAuthEvent, isOperatorGuardStatus } from "./readOnlyGuard";
 import type {
   AdvanceClockRequest,
@@ -22,6 +22,8 @@ export const API_BASE_STORAGE_KEY = "finsim.apiBaseUrl";
 export const OPERATOR_TOKEN_STORAGE_KEY = "finsim.operatorToken";
 
 let inMemoryOperatorToken = "";
+// Holds an API base URL whose browser storage write failed; lost on page refresh by design.
+let sessionOnlyApiBaseUrl: string | null = null;
 
 function getSessionStorage(): Storage | null {
   if (typeof window === "undefined") {
@@ -87,17 +89,35 @@ export function clearStoredOperatorToken(storage?: Storage): void {
 }
 
 export function getStoredApiBaseUrl(): string {
-  if (typeof window !== "undefined" && window.localStorage) {
-    const val = window.localStorage.getItem(API_BASE_STORAGE_KEY);
-    if (val !== null) return val;
+  if (sessionOnlyApiBaseUrl !== null) return sessionOnlyApiBaseUrl;
+  try {
+    if (typeof window !== "undefined" && window.localStorage) {
+      const val = window.localStorage.getItem(API_BASE_STORAGE_KEY);
+      if (val !== null) return val;
+    }
+  } catch {
+    // Storage access can be denied (DOMException); fall back to the build-time base URL.
   }
   return import.meta.env.VITE_API_BASE_URL ?? "";
 }
 
-export function setStoredApiBaseUrl(url: string): void {
-  if (typeof window !== "undefined" && window.localStorage) {
-    window.localStorage.setItem(API_BASE_STORAGE_KEY, url);
+/**
+ * Persists the API base URL. Returns true only when the browser storage write succeeded.
+ * When it fails, the URL is kept in memory for this page session only and false is returned,
+ * so callers must not report the connection as saved.
+ */
+export function setStoredApiBaseUrl(url: string): boolean {
+  try {
+    if (typeof window !== "undefined" && window.localStorage) {
+      window.localStorage.setItem(API_BASE_STORAGE_KEY, url);
+      sessionOnlyApiBaseUrl = null;
+      return true;
+    }
+  } catch {
+    // Storage access or write was denied; fall through to the session-only value.
   }
+  sessionOnlyApiBaseUrl = url;
+  return false;
 }
 
 export class ApiClientError extends Error {
@@ -125,6 +145,11 @@ function wrapDemo<T>(fn: () => T): Promise<T> {
       }
     }, 90);
   });
+}
+
+// Reads need no binding: one that runs after a reset returns the new state.
+function wrapDemoChange<T>(change: () => T): Promise<T> {
+  return wrapDemo(bindDemoChange(change));
 }
 
 export interface FinSimApiOptions {
@@ -240,7 +265,7 @@ export function createFinSimApi(
 
     registerInstitution(req: RegisterInstitutionRequest): Promise<Institution> {
       return isDemo
-        ? wrapDemo(() => demoEngine.registerInstitution(req))
+        ? wrapDemoChange(() => demoEngine.registerInstitution(req))
         : requestJson<Institution>("/api/v1/institutions", {
             method: "POST",
             body: JSON.stringify(req),
@@ -263,7 +288,7 @@ export function createFinSimApi(
 
     addNetworkMember(networkId: string, institutionId: string): Promise<Network> {
       return isDemo
-        ? wrapDemo(() => demoEngine.addNetworkMember(networkId, institutionId))
+        ? wrapDemoChange(() => demoEngine.addNetworkMember(networkId, institutionId))
         : requestJson<Network>(
             `/api/v1/networks/${encodeURIComponent(networkId)}/members`,
             {
@@ -281,7 +306,7 @@ export function createFinSimApi(
 
     addFault(rule: FaultRuleDto): Promise<FaultRuleDto> {
       return isDemo
-        ? wrapDemo(() => demoEngine.addFault(rule))
+        ? wrapDemoChange(() => demoEngine.addFault(rule))
         : requestJson<FaultRuleDto>("/api/v1/faults", {
             method: "POST",
             body: JSON.stringify(rule),
@@ -290,7 +315,7 @@ export function createFinSimApi(
 
     deleteFault(faultId: string): Promise<void> {
       return isDemo
-        ? wrapDemo(() => demoEngine.deleteFault(faultId))
+        ? wrapDemoChange(() => demoEngine.deleteFault(faultId))
         : requestJson<void>(`/api/v1/faults/${encodeURIComponent(faultId)}`, {
             method: "DELETE",
           });
@@ -298,7 +323,7 @@ export function createFinSimApi(
 
     clearFaults(): Promise<void> {
       return isDemo
-        ? wrapDemo(() => demoEngine.clearFaults())
+        ? wrapDemoChange(() => demoEngine.clearFaults())
         : requestJson<void>("/api/v1/faults", {
             method: "DELETE",
           });
@@ -310,7 +335,7 @@ export function createFinSimApi(
       body: CreateTransferRequest,
     ): Promise<TransferResponse> {
       return isDemo
-        ? wrapDemo(() => demoEngine.createTransfer(networkId, idempotencyKey, body))
+        ? wrapDemoChange(() => demoEngine.createTransfer(networkId, idempotencyKey, body))
         : requestJson<TransferResponse>(
             `/api/v1/networks/${encodeURIComponent(networkId)}/transfers`,
             {
@@ -350,7 +375,7 @@ export function createFinSimApi(
 
     resolveTransfer(transactionId: string): Promise<TransferResponse> {
       return isDemo
-        ? wrapDemo(() => demoEngine.resolveTransfer(transactionId))
+        ? wrapDemoChange(() => demoEngine.resolveTransfer(transactionId))
         : requestJson<TransferResponse>(
             `/api/v1/transfers/${encodeURIComponent(transactionId)}/resolve`,
             { method: "POST" },
@@ -365,7 +390,7 @@ export function createFinSimApi(
 
     advanceClock(req: AdvanceClockRequest): Promise<AdvanceClockResponse> {
       return isDemo
-        ? wrapDemo(() => demoEngine.advanceClock(req))
+        ? wrapDemoChange(() => demoEngine.advanceClock(req))
         : requestJson<AdvanceClockResponse>("/api/v1/clock/advance", {
             method: "POST",
             body: JSON.stringify(req),

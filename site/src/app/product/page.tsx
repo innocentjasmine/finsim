@@ -92,10 +92,14 @@ export default function ProductPage() {
               <p className="mt-2 text-base text-[var(--muted)]">
                 Callers supply an{" "}
                 <code className="font-mono text-[var(--ink)]">Idempotency-Key</code> header on
-                every financial mutation. Replaying the same key returns the original outcome, and
-                retrying an <code className="font-mono text-[var(--ink)]">UNKNOWN</code> transfer
+                financial mutations (see the API catalogue for per-operation rules). Replaying the
+                same key and payload returns the original outcome, while a changed payload returns{" "}
+                <code className="font-mono text-[var(--ink)]">409 IDEMPOTENCY_CONFLICT</code>. A
+                matching replay of an <code className="font-mono text-[var(--ink)]">UNKNOWN</code>{" "}
+                or stale <code className="font-mono text-[var(--ink)]">IN_PROGRESS</code> transfer
                 is blocked with{" "}
-                <code className="font-mono text-[var(--ink)]">409 RECONCILIATION_REQUIRED</code>.
+                <code className="font-mono text-[var(--ink)]">409 RECONCILIATION_REQUIRED</code>{" "}
+                until the original transfer is resolved.
               </p>
             </div>
           </div>
@@ -228,12 +232,23 @@ export default function ProductPage() {
                 </tr>
                 <tr>
                   <td className="py-3.5 pr-4 font-medium">
-                    Paginated transfer history (GET /api/v1/transfers, Flyway V12, &amp; Cockpit Traces pagination)
+                    Paginated transfer history (GET /api/v1/transfers, Flyway V12, finsim transfers CLI, &amp; Cockpit Traces pagination)
                   </td>
                   <td className="py-3.5 pr-4 font-mono text-[var(--emerald)]">Available (M2)</td>
                   <td className="py-3.5">
                     <Link href="/roadmap" className="text-[var(--accent)] hover:underline">
                       ADR 0008 / Roadmap
+                    </Link>
+                  </td>
+                </tr>
+                <tr>
+                  <td className="py-3.5 pr-4 font-medium">
+                    Database-enforced invariants &amp; durable recovery (journal/ATM commit invariants in V14, capture settlement ownership in V15, interrupted run tracking in V16)
+                  </td>
+                  <td className="py-3.5 pr-4 font-mono text-[var(--emerald)]">Available (M2)</td>
+                  <td className="py-3.5">
+                    <Link href="/docs/architecture" className="text-[var(--accent)] hover:underline">
+                      Architecture Docs
                     </Link>
                   </td>
                 </tr>

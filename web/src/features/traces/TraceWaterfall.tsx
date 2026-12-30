@@ -82,7 +82,7 @@ function StateLifecycleStepper({
           <div key={st.name} className="flex items-center gap-1.5">
             <span
               className={cn(
-                "inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-mono text-[11px] font-medium transition",
+                "inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-mono text-[11px] font-medium transition motion-reduce:transition-none",
                 status === "completed" &&
                   "border border-emerald-500/20 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
                 status === "current" &&
@@ -93,7 +93,7 @@ function StateLifecycleStepper({
             >
               {status === "completed" && <Check className="h-3 w-3" />}
               {status === "current" && (
-                <span className="h-1.5 w-1.5 rounded-full bg-sky-500 animate-pulse" />
+                <span className="h-1.5 w-1.5 rounded-full bg-sky-500 animate-pulse motion-reduce:animate-none" />
               )}
               {st.label}
             </span>
@@ -118,7 +118,7 @@ function StateLifecycleStepper({
       {/* Terminal Step */}
       <span
         className={cn(
-          "inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-mono text-[11px] font-semibold transition",
+          "inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-mono text-[11px] font-semibold transition motion-reduce:transition-none",
           terminalState === "COMPLETED" &&
             "border border-emerald-500/40 bg-emerald-500/15 text-emerald-700 ring-1 ring-emerald-500/20 dark:text-emerald-300",
           terminalState === "UNKNOWN" &&
@@ -308,7 +308,7 @@ export function TraceWaterfall({
             <button
               type="button"
               onClick={handleCopyCli}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 transition motion-reduce:transition-none hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
             >
               <Terminal className="h-3.5 w-3.5" />
               {copiedCli ? "Copied CLI" : "Copy CLI"}
@@ -317,7 +317,7 @@ export function TraceWaterfall({
               type="button"
               onClick={handleCopyCurl}
               disabled={mode === "demo"}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 transition motion-reduce:transition-none hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
             >
               <Copy className="h-3.5 w-3.5" />
               {copiedCurl ? "Copied cURL" : "Copy cURL"}
@@ -325,7 +325,7 @@ export function TraceWaterfall({
             <button
               type="button"
               onClick={handleExportJson}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 transition motion-reduce:transition-none hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
             >
               <Download className="h-3.5 w-3.5" />
               Export JSON
@@ -369,9 +369,9 @@ export function TraceWaterfall({
               type="button"
               disabled={resolving}
               onClick={() => onResolve(transfer.transactionId)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-amber-400 disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 transition motion-reduce:transition-none hover:bg-amber-400 disabled:opacity-50"
             >
-              <RefreshCw className={cn("h-3.5 w-3.5", resolving && "animate-spin")} />
+              <RefreshCw className={cn("h-3.5 w-3.5", resolving && "animate-spin motion-reduce:animate-none")} />
               {resolving ? "Resolving..." : "Resolve Transfer"}
             </button>
           )}
@@ -396,7 +396,7 @@ export function TraceWaterfall({
               <button
                 type="button"
                 onClick={toggleExpandAll}
-                className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-sans text-[10px] font-medium text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-sans text-[10px] font-medium text-slate-600 transition motion-reduce:transition-none hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
               >
                 <ChevronsUpDown className="h-3 w-3" />
                 {allExpanded ? "Collapse All" : "Expand All"}
@@ -493,7 +493,7 @@ function TraceRow({
         disabled={!hasPayload}
         onClick={onToggle}
         className={cn(
-          "grid w-full grid-cols-1 gap-1.5 px-3 py-2 text-left transition sm:grid-cols-[132px_138px_1fr_110px] sm:items-center sm:gap-2",
+          "grid w-full grid-cols-1 gap-1.5 px-3 py-2 text-left transition motion-reduce:transition-none sm:grid-cols-[132px_138px_1fr_110px] sm:items-center sm:gap-2",
           hasPayload && "hover:bg-slate-50 dark:hover:bg-slate-800/60",
           event.kind === "FAULT_INJECTED" && "bg-rose-500/5",
           isTimeAdvanced && "border-y border-indigo-500/20 bg-indigo-500/5",

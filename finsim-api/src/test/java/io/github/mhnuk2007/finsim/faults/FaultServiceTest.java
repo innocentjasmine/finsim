@@ -46,6 +46,24 @@ class FaultServiceTest {
   }
 
   @Test
+  void equalPositionsUseRuleIdEvenIfRepositoryReturnsTheReverseOrder() {
+    FaultRuleEntity first =
+        new FaultRuleEntity("a", "bank-b", FaultType.DELAY, 1, 1.0, 1, null, NOW);
+    FaultRuleEntity last =
+        new FaultRuleEntity("z", "bank-b", FaultType.TIMEOUT, null, 1.0, 1, null, NOW);
+    when(repository.findByTargetInstitutionIgnoreCase("bank-b"))
+        .thenReturn(List.of(last, first))
+        .thenReturn(List.of(first, last));
+    when(repository.decrementRemainingCountIfPositive(any(), any())).thenReturn(1);
+
+    for (int attempt = 0; attempt < 2; attempt++) {
+      FaultDecision decision = faultService.evaluateOutboundCall("bank-b", "debit_source");
+      assertThat(decision.matchedRule().faultId()).isEqualTo("a");
+    }
+    verify(repository, times(2)).decrementRemainingCountIfPositive(eq("a"), any());
+  }
+
+  @Test
   @DisplayName(
       "Issue #147: evaluateOutboundCall retries when atomic remaining_count decrement contends")
   void evaluateOutboundCallRetriesOnAtomicDecrementContention() {

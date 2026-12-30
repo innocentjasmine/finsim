@@ -11,7 +11,10 @@ info:
       FinSim calls these endpoints.
     * **Network API** (`/api/v1/...`): implemented by FinSim. Developers and the CLI call these.
 
-    All mutating calls require an `Idempotency-Key` header.
+    Idempotency is operation-specific. Payment and authorization mutations require an
+    `Idempotency-Key`; catalogued registry operations use natural keys or resource
+    identities; fault-rule and simulation-control mutations do not promise replay
+    idempotency through an `Idempotency-Key` header. Check each operation before retrying.
     `transactionId` is a business identifier and is never an authentication credential.
     Every simulated entity carries `provenance: SYNTHETIC`.
 
@@ -211,7 +214,13 @@ paths:
       tags: [Network API]
       operationId: createTransfer
       summary: Start a transfer between two institutions on a network.
-      description: Starts a transfer between two institutions on a network. The same `Idempotency-Key` with the same body replays the original response; with a different body it returns 409.
+      description: |
+        Starts a transfer between two institutions on a network. The same `Idempotency-Key`
+        with the same body replays the original transfer, and clients should inspect the
+        returned state. Two `409` cases are distinct: a different body returns
+        `409 IDEMPOTENCY_CONFLICT`, while a matching replay of a transfer that is `UNKNOWN`
+        or stale `IN_PROGRESS` returns `409 RECONCILIATION_REQUIRED` until the transfer is
+        resolved through `POST /api/v1/transfers/{transactionId}/resolve`.
       parameters:
         - name: networkId
           in: path
@@ -242,7 +251,15 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "409":
-          $ref: "#/components/responses/IdempotencyConflict"
+          description: >-
+            The Idempotency-Key was used with a different request body
+            (`IDEMPOTENCY_CONFLICT`), or an identical replay found the original
+            transfer `UNKNOWN` or stale `IN_PROGRESS` and reconciliation is
+            required first (`RECONCILIATION_REQUIRED`). Keep the original key
+            and resolve the original transfer before retrying.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
 
   /api/v1/networks/{networkId}/atm/withdrawals:
     post:
@@ -408,8 +425,15 @@ paths:
     post:
       tags: [Network API]
       operationId: resolveTransfer
-      summary: Query the institutions and resolve an UNKNOWN transfer.
-      description: Only valid while the transfer is UNKNOWN. Retrying the transfer itself is blocked until this succeeds.
+      summary: Query the institutions and resolve an UNKNOWN or stale IN_PROGRESS transfer.
+      description: |
+        Valid while the transfer is `UNKNOWN`, or while it is stale `IN_PROGRESS` past
+        `finsim.transfer.stale-in-progress-after` (default `PT30S`), which this call claims
+        for reconciliation. A fresh `IN_PROGRESS` transfer is rejected with `409` as too
+        early to reclaim. If the transfer already reached a terminal state, that existing
+        result is returned. Inspect the returned state: resolution can leave the transfer
+        `UNKNOWN` when participants cannot be reached, in which case call `resolve` again
+        later. Retrying the transfer itself is blocked until this succeeds.
       parameters:
         - $ref: "#/components/parameters/TransactionId"
       responses:
@@ -424,7 +448,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "409":
-          description: Transfer is not in a resolvable state, or a concurrent state modification occurred.
+          description: Transfer is not in a resolvable state (including a fresh `IN_PROGRESS` transfer that is too early to reclaim), or a concurrent state modification occurred.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -434,7 +458,7 @@ paths:
       tags: [Network API]
       operationId: addFault
       summary: Add a fault rule on calls from FinSim to a participant.
-      description: Adds a fault rule (DELAY, TIMEOUT, or DUPLICATE_DELIVERY) on calls from FinSim to a participant.
+      description: Appends a rule. The first matching rule that triggers in registration order wins and consumes one finite count. A probability miss continues to the next rule. Stage specificity does not change precedence.
       security:
         - {}
         - adminBearer: []
@@ -460,7 +484,7 @@ paths:
       tags: [Network API]
       operationId: listFaults
       summary: List active fault rules.
-      description: Lists the fault rules currently active.
+      description: Lists active rules in evaluation order, by registration position then rule ID. Snapshot restore preserves the saved list order.
       responses:
         "200":
           description: Active rules.
@@ -1087,6 +1111,12 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SimulationTransitionResponse" }
+              example:
+                simulationRunId: run-ef567890
+                snapshotId: null
+                lifecycleStatus: ACTIVE
+                virtualNow: "2026-01-01T00:00:00Z"
+                durationMs: 18
         "403":
           description: Mutating simulation controls are disabled in this environment (`SIMULATION_CONTROL_DISABLED`).
           content:
@@ -1109,16 +1139,27 @@ paths:
       operationId: getSimulationStatus
       summary: Inspect active simulation run and lifecycle state.
       description: |
-        Read-only view of the active `simulationRunId`, `lifecycleStatus` (`ACTIVE`,
+        Read-only view of the last active run ID (`activeRunId`), `lifecycleStatus` (`ACTIVE`,
         `RESTORE_PENDING`, or `FAILED_RESTORE`), process `bootId`, current `virtualNow`, active
         in-flight permit count, draining state, and whether mutating simulation controls are
         enabled (`controlEnabled`).
+        Note: `POST /api/v1/simulations/reset` and restore return `simulationRunId` for the
+        target transition run, while `GET /api/v1/simulations/status` returns `activeRunId`
+        (keeping the last active run until activation finishes; see `docs/architecture/simulation-lifecycle.md`).
       responses:
         "200":
           description: Current simulation lifecycle status.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SimulationStatusResponse" }
+              example:
+                activeRunId: run-abcd1234
+                lifecycleStatus: ACTIVE
+                bootId: 9ed416e5-7d34-4a22-a61c-8de4d32e940a
+                virtualNow: "2026-01-01T00:00:00Z"
+                inFlightOperations: 0
+                draining: false
+                controlEnabled: true
 
 components:
   parameters:
@@ -1384,7 +1425,7 @@ components:
       required: [target, type]
       properties:
         faultId: { type: string, readOnly: true }
-        target: { type: string, description: Institution id the rule applies to. }
+        target: { type: string, description: Literal institution ID matched case-insensitively. Target wildcards are not supported. }
         type: { type: string, enum: [DELAY, TIMEOUT, DUPLICATE_DELIVERY] }
         delayMs: { type: integer, minimum: 0, description: Used by DELAY. }
         probability: { type: number, minimum: 0, maximum: 1, default: 1 }
@@ -1741,8 +1782,7 @@ components:
           description: Human-readable snapshot label.
           examples: [post-bank-a-deposit-baseline]
         description:
-          type: string
-          nullable: true
+          type: [string, "null"]
           description: Optional description of the captured simulation state.
 
     SimulationSnapshotSummary:
@@ -1751,7 +1791,7 @@ components:
       properties:
         snapshotId: { type: string, examples: [snap-1234abcd] }
         name: { type: string, examples: [post-bank-a-deposit-baseline] }
-        description: { type: string, nullable: true }
+        description: { type: [string, "null"] }
         sourceRunId: { type: string, examples: [run-abcd1234] }
         bootId: { type: string }
         virtualTimestamp: { type: string, format: date-time }
@@ -1763,7 +1803,7 @@ components:
       required: [simulationRunId, lifecycleStatus, virtualNow, durationMs]
       properties:
         simulationRunId: { type: string, examples: [run-ef567890] }
-        snapshotId: { type: string, nullable: true }
+        snapshotId: { type: [string, "null"] }
         lifecycleStatus: { $ref: "#/components/schemas/SimulationLifecycleStatus" }
         virtualNow: { type: string, format: date-time }
         durationMs: { type: integer, format: int64, minimum: 0 }

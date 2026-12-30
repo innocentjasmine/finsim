@@ -77,7 +77,7 @@ Standardized reason code registry (ISO 20022 codes like `AC01`, `AC04`, `AM02`, 
 
 **15. Property-based test: no duplicate effects** `[milestone-1]` `[done]`
 Random sequences of duplicate requests, timeouts, and retries never change balances more than once per transfer.
-*Status:* Completed in [#94](https://github.com/mhnuk2007/finsim/pull/94) (closed [#24](https://github.com/mhnuk2007/finsim/issues/24)). Implemented `TransferConservationPropertyTest` with `net.jqwik:jqwik` verifying conservation of value ($\text{Balance}_A + \text{Balance}_B + \text{InTransit Funds} \equiv \text{Initial}_A + \text{Initial}_B$), terminal state purity (`COMPLETED`, `REJECTED`, `UNKNOWN`), and idempotent replay invariance across thousands of randomized chaos sequences.
+*Status:* Completed in [#94](https://github.com/mhnuk2007/finsim/pull/94) (closed [#24](https://github.com/mhnuk2007/finsim/issues/24)). Implemented `TransferConservationPropertyTest` with `net.jqwik:jqwik` verifying conservation of value ($\text{Balance}_A + \text{Balance}_B + \text{InTransit Funds} \equiv \text{Initial}_A + \text{Initial}_B$) and terminal state purity (`COMPLETED`, `REJECTED`, `UNKNOWN`) across randomized chaos sequences. [TransferReplayPropertyTest](../finsim-api/src/test/java/io/github/mhnuk2007/finsim/TransferReplayPropertyTest.java) exercises idempotent retries through the API service with PostgreSQL.
 
 ---
 

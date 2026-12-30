@@ -21,6 +21,13 @@ The ledger records platform effects by simulation run. Participant account balan
 | `journal_entries` | Atomic journal header (`transaction_id`, `idempotency_key`, `entry_type`, `reverses_entry_id`, `scenario_seed`, `virtual_timestamp`) scoped by `simulation_run_id` | Append-only (`prevent_journal_update` / `prevent_journal_delete` rules; no `updated_at` or `version`) |
 | `journal_postings` | Individual positive `DEBIT`/`CREDIT` lines referencing `journal_entries(id)` and `accounts(id)` with `uk_posting_sequence` | Append-only (`prevent_posting_update` / `prevent_posting_delete` rules; deferred balance trigger) |
 
+`V14__enforce_journal_commit_invariants.sql` ([#346](https://github.com/mhnuk2007/finsim/issues/346) / [#406](https://github.com/mhnuk2007/finsim/pull/406)) adds commit-time integrity guarantees on top of `V9` (preflighting existing rows first):
+
+- **Composite foreign keys:** `uk_journal_entries_id_run` on `journal_entries(id, simulation_run_id)` and `uk_accounts_id_run_currency` on `accounts(id, simulation_run_id, currency)` back `fk_postings_entry_run` and `fk_postings_account_run_currency`, ensuring every posting matches its entry's run and its account's run and currency.
+- **Entry sealing (`created_xid`):** `journal_entries.created_xid` (`xid8`, default `pg_current_xact_id()`) and `BEFORE INSERT` trigger `trg_journal_postings_entry_unsealed` prevent later transactions from appending even balanced postings to a finalized entry.
+- **Completeness at commit:** Deferred `AFTER INSERT` constraint trigger `chk_journal_entry_has_postings` rejects empty entries (`posting_count = 0`). Single-line entries are rejected as unbalanced by `V9`'s `chk_journal_postings_balanced` because `journal_postings` requires `amount > 0`.
+- **ATM cash conservation:** `V14` also adds `CHECK` constraints on `atm_withdrawals` ensuring `requested_amount > 0`, non-negative dispensed/unfulfilled amounts, paired nullability, and `dispensed_amount + unfulfilled_amount = requested_amount`.
+
 ## 3. Materialized Balance & Conservation Invariants
 
 - **Projection Equivalence:** Within each `simulation_run_id`, every account satisfies:

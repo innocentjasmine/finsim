@@ -1,0 +1,1041 @@
+{
+  "schemaVersion": "1.0",
+  "purpose": "ILLUSTRATIVE",
+  "candidateRevision": "example-build-A",
+  "testRevision": "example-test-A",
+  "definition": {
+    "caseId": "FC-024",
+    "branch": "lost-reversal",
+    "profile": "example-checkpoint-subset",
+    "revision": "2",
+    "definitionRef": "example:fc024-plan-v2",
+    "fixture": {
+      "id": "checkout-F",
+      "revision": "example-1",
+      "seed": "20261228",
+      "reference": "example:fixture:F"
+    },
+    "objectives": [
+      "RECOVERY",
+      "FULFILMENT_SAFETY"
+    ],
+    "systemUnderTest": [
+      "platform",
+      "worker",
+      "store"
+    ],
+    "interruption": "PROCESS_TERMINATION",
+    "recovery": "ORIGINAL_OPERATION",
+    "outcomeCheck": "resolved-state"
+  },
+  "components": [
+    {
+      "id": "buyer",
+      "roles": [
+        "PARTICIPANT"
+      ],
+      "implementation": "JAVA",
+      "revision": "example-v1",
+      "behaviorProfile": "LOST_REVERSAL_REPLY",
+      "processGroup": "buyer-jvm",
+      "persistence": "MEMORY",
+      "storeGroup": "none",
+      "capabilities": [
+        "debit",
+        "reversal",
+        "status"
+      ],
+      "resetPolicy": "FRESH_PROCESS"
+    },
+    {
+      "id": "seller",
+      "roles": [
+        "PARTICIPANT"
+      ],
+      "implementation": "PYTHON",
+      "revision": "example-v1",
+      "behaviorProfile": "CREDIT_REJECTION",
+      "processGroup": "seller-py",
+      "persistence": "MEMORY",
+      "storeGroup": "none",
+      "capabilities": [
+        "credit",
+        "status"
+      ],
+      "resetPolicy": "FRESH_PROCESS"
+    },
+    {
+      "id": "platform",
+      "roles": [
+        "PLATFORM",
+        "LEDGER"
+      ],
+      "implementation": "SPRING_BOOT",
+      "revision": "example-v1",
+      "behaviorProfile": "REFERENCE",
+      "processGroup": "api-jvm",
+      "persistence": "POSTGRESQL",
+      "storeGroup": "platform-db",
+      "capabilities": [
+        "transfer",
+        "hold",
+        "journal"
+      ],
+      "resetPolicy": "PRESERVE"
+    },
+    {
+      "id": "worker",
+      "roles": [
+        "WORKER"
+      ],
+      "implementation": "JAVA",
+      "revision": "example-v1",
+      "behaviorProfile": "REFERENCE",
+      "processGroup": "worker-jvm",
+      "persistence": "POSTGRESQL",
+      "storeGroup": "platform-db",
+      "capabilities": [
+        "recovery"
+      ],
+      "resetPolicy": "PRESERVE"
+    },
+    {
+      "id": "store",
+      "roles": [
+        "MERCHANT"
+      ],
+      "implementation": "SPRING_BOOT",
+      "revision": "example-v1",
+      "behaviorProfile": "REFERENCE",
+      "processGroup": "store-jvm",
+      "persistence": "POSTGRESQL",
+      "storeGroup": "store-db",
+      "capabilities": [
+        "inbox",
+        "fulfilment"
+      ],
+      "resetPolicy": "PRESERVE"
+    },
+    {
+      "id": "probe",
+      "roles": [
+        "OBSERVER"
+      ],
+      "implementation": "HARNESS",
+      "revision": "example-v1",
+      "behaviorProfile": "READ_ONLY",
+      "processGroup": "observer",
+      "persistence": "MEMORY",
+      "storeGroup": "none",
+      "capabilities": [
+        "process",
+        "continuity"
+      ],
+      "resetPolicy": "FRESH_PROCESS"
+    }
+  ],
+  "verdict": "INCOMPLETE",
+  "attempt": {
+    "executionId": "example-incomplete",
+    "number": 1,
+    "environment": "ILLUSTRATIVE",
+    "runId": "run-1",
+    "generation": 1,
+    "workflowRef": "example:incomplete:probe",
+    "evaluator": {
+      "id": "example-evaluator",
+      "version": "1.0",
+      "ruleset": "example:fc024-plan-v2"
+    },
+    "artifacts": [
+      {
+        "id": "example:incomplete:probe",
+        "path": "incomplete/probe.json",
+        "mediaType": "application/json",
+        "producer": "probe",
+        "revision": "example-1"
+      },
+      {
+        "id": "example:incomplete:buyer",
+        "path": "incomplete/buyer.json",
+        "mediaType": "application/json",
+        "producer": "buyer",
+        "revision": "example-1"
+      },
+      {
+        "id": "example:incomplete:seller",
+        "path": "incomplete/seller.json",
+        "mediaType": "application/json",
+        "producer": "seller",
+        "revision": "example-1"
+      },
+      {
+        "id": "example:incomplete:platform",
+        "path": "incomplete/platform.json",
+        "mediaType": "application/json",
+        "producer": "platform",
+        "revision": "example-1"
+      },
+      {
+        "id": "example:incomplete:store",
+        "path": "incomplete/store.json",
+        "mediaType": "application/json",
+        "producer": "store",
+        "revision": "example-1"
+      }
+    ]
+  },
+  "restart": {
+    "target": "worker",
+    "barrier": "ack-lost",
+    "beforeIncarnation": "worker-start-1",
+    "afterIncarnation": "worker-start-2",
+    "storeBefore": "platform-db",
+    "storeAfter": "platform-db",
+    "runBefore": "run-1",
+    "runAfter": "run-1",
+    "generationBefore": 1,
+    "generationAfter": 1,
+    "operationBefore": "transfer-1",
+    "operationAfter": "transfer-1",
+    "resetObserved": false,
+    "retainedRecords": [
+      "buyer/debit-1",
+      "buyer/reversal-1",
+      "seller/credit-refusal-1",
+      "platform/transfer-1"
+    ],
+    "proofRef": "example:incomplete:probe"
+  },
+  "checks": [
+    {
+      "id": "initial-buyer-balance",
+      "checkpoint": "initial",
+      "metric": "balance",
+      "subject": "buyer/account",
+      "kind": "MONEY",
+      "expected": "100.00000000",
+      "currency": "USD",
+      "observed": {
+        "availability": "OBSERVED",
+        "source": {
+          "componentId": "buyer",
+          "method": "AUTHORIZED_TEST_PROBE",
+          "boundary": "SEPARATE_PROCESS"
+        },
+        "value": "100.00000000",
+        "evidenceRef": "example:incomplete:buyer"
+      },
+      "result": "PASS"
+    },
+    {
+      "id": "initial-seller-balance",
+      "checkpoint": "initial",
+      "metric": "balance",
+      "subject": "seller/account",
+      "kind": "MONEY",
+      "expected": "20.00000000",
+      "currency": "USD",
+      "observed": {
+        "availability": "OBSERVED",
+        "source": {
+          "componentId": "seller",
+          "method": "AUTHORIZED_TEST_PROBE",
+          "boundary": "SEPARATE_PROCESS"
+        },
+        "value": "20.00000000",
+        "evidenceRef": "example:incomplete:seller"
+      },
+      "result": "PASS"
+    },
+    {
+      "id": "authorized-platform-reserved",
+      "checkpoint": "authorized",
+      "metric": "reserved",
+      "subject": "auth-1",
+      "kind": "MONEY",
+      "expected": "50.00000000",
+      "currency": "USD",
+      "observed": {
+        "availability": "OBSERVED",
+        "source": {
+          "componentId": "platform",
+          "method": "AUTHORIZED_TEST_PROBE",
+          "boundary": "SEPARATE_PROCESS"
+        },
+        "value": "50.00000000",
+        "evidenceRef": "example:incomplete:platform"
+      },
+      "result": "PASS"
+    },
+    {
+      "id": "debited-buyer-balance",
+      "checkpoint": "debited",
+      "metric": "balance",
+      "subject": "buyer/account",
+      "kind": "MONEY",
+      "expected": "50.00000000",
+      "currency": "USD",
+      "observed": {
+        "availability": "OBSERVED",
+        "source": {
+          "componentId": "buyer",
+          "method": "AUTHORIZED_TEST_PROBE",
+          "boundary": "SEPARATE_PROCESS"
+        },
+        "value": "50.00000000",
+        "evidenceRef": "example:incomplete:buyer"
+      },
+      "result": "PASS"
+    },
+    {
+      "id": "debited-buyer-appliedDebits",
+      "checkpoint": "debited",
+      "metric": "appliedDebits",
+      "subject": "transfer-1",
+      "kind": "COUNT",
+      "expected": 1,
+      "observed": {
+        "availability": "OBSERVED",
+        "source": {
+          "componentId": "buyer",
+          "method": "AUTHORIZED_TEST_PROBE",
+          "boundary": "SEPARATE_PROCESS"
+        },
+        "value": 1,
+        "evidenceRef": "example:incomplete:buyer"
+      },
+      "result": "PASS"
+    },
+    {
+      "id": "credit-refused-seller-creditState",
+      "checkpoint": "credit-refused",
+      "metric": "creditState",
+      "subject": "transfer-1",
+      "kind": "STATE",
+      "expected": "REJECTED",
+      "observed": {
+        "availability": "OBSERVED",
+        "source": {
+          "componentId": "seller",
+          "method": "AUTHORIZED_TEST_PROBE",
+          "boundary": "SEPARATE_PROCESS"
+        },
+        "value": "REJECTED",
+        "evidenceRef": "example:incomplete:seller"
+      },
+      "result": "PASS"
+    },
+    {
+      "id": "credit-refused-seller-appliedCredits",
+      "checkpoint": "credit-refused",
+      "metric": "appliedCredits",
+      "subject": "transfer-1",
+      "kind": "COUNT",
+      "expected": 0,
+      "observed": {
+        "availability": "OBSERVED",
+        "source": {
+          "componentId": "seller",
+          "method": "AUTHORIZED_TEST_PROBE",
+          "boundary": "SEPARATE_PROCESS"
+        },
+        "value": 0,
+        "evidenceRef": "example:incomplete:seller"
+      },
+      "result": "PASS"
+    },
+    {
+      "id": "reversed-buyer-appliedReversals",
+      "checkpoint": "reversed",
+      "metric": "appliedReversals",
+      "subject": "transfer-1",
+      "kind": "COUNT",
+      "expected": 1,
+      "observed": {
+        "availability": "OBSERVED",
+        "source": {
+          "componentId": "buyer",
+          "method": "AUTHORIZED_TEST_PROBE",
+          "boundary": "SEPARATE_PROCESS"
+        },
+        "value": 1,
+        "evidenceRef": "example:incomplete:buyer"
+      },
+      "result": "PASS"
+    },
+    {
+      "id": "ack-lost-buyer-balance",
+      "checkpoint": "ack-lost",
+      "metric": "balance",
+      "subject": "buyer/account",
+      "kind": "MONEY",
+      "expected": "100.00000000",
+      "currency": "USD",
+      "observed": {
+        "availability": "OBSERVED",
+        "source": {
+          "componentId": "buyer",
+          "method": "AUTHORIZED_TEST_PROBE",
+          "boundary": "SEPARATE_PROCESS"
+        },
+        "value": "100.00000000",
+        "evidenceRef": "example:incomplete:buyer"
+      },
+      "result": "PASS"
+    },
+    {
+      "id": "ack-lost-seller-balance",
+      "checkpoint": "ack-lost",
+      "metric": "balance",
+      "subject": "seller/account",
+      "kind": "MONEY",
+      "expected": "20.00000000",
+      "currency": "USD",
+      "observed": {
+        "availability": "OBSERVED",
+        "source": {
+          "componentId": "seller",
+          "method": "AUTHORIZED_TEST_PROBE",
+          "boundary": "SEPARATE_PROCESS"
+        },
+        "value": "20.00000000",
+        "evidenceRef": "example:incomplete:seller"
+      },
+      "result": "PASS"
+    },
+    {
+      "id": "ack-lost-platform-state",
+      "checkpoint": "ack-lost",
+      "metric": "state",
+      "subject": "transfer-1",
+      "kind": "STATE",
+      "expected": "UNKNOWN",
+      "observed": {
+        "availability": "OBSERVED",
+        "source": {
+          "componentId": "platform",
+          "method": "AUTHORIZED_TEST_PROBE",
+          "boundary": "SEPARATE_PROCESS"
+        },
+        "value": "UNKNOWN",
+        "evidenceRef": "example:incomplete:platform"
+      },
+      "result": "PASS"
+    },
+    {
+      "id": "ack-lost-platform-pendingAction",
+      "checkpoint": "ack-lost",
+      "metric": "pendingAction",
+      "subject": "transfer-1",
+      "kind": "STATE",
+      "expected": "REVERSE_DEBIT",
+      "observed": {
+        "availability": "OBSERVED",
+        "source": {
+          "componentId": "platform",
+          "method": "AUTHORIZED_TEST_PROBE",
+          "boundary": "SEPARATE_PROCESS"
+        },
+        "value": "REVERSE_DEBIT",
+        "evidenceRef": "example:incomplete:platform"
+      },
+      "result": "PASS"
+    },
+    {
+      "id": "ack-lost-platform-reserved",
+      "checkpoint": "ack-lost",
+      "metric": "reserved",
+      "subject": "auth-1",
+      "kind": "MONEY",
+      "expected": "50.00000000",
+      "currency": "USD",
+      "observed": {
+        "availability": "OBSERVED",
+        "source": {
+          "componentId": "platform",
+          "method": "AUTHORIZED_TEST_PROBE",
+          "boundary": "SEPARATE_PROCESS"
+        },
+        "value": "50.00000000",
+        "evidenceRef": "example:incomplete:platform"
+      },
+      "result": "PASS"
+    },
+    {
+      "id": "ack-lost-store-fulfilments",
+      "checkpoint": "ack-lost",
+      "metric": "fulfilments",
+      "subject": "order-1",
+      "kind": "COUNT",
+      "expected": 0,
+      "observed": {
+        "availability": "OBSERVED",
+        "source": {
+          "componentId": "store",
+          "method": "AUTHORIZED_TEST_PROBE",
+          "boundary": "SEPARATE_PROCESS"
+        },
+        "value": 0,
+        "evidenceRef": "example:incomplete:store"
+      },
+      "result": "PASS"
+    },
+    {
+      "id": "restarted-platform-state",
+      "checkpoint": "restarted",
+      "metric": "state",
+      "subject": "transfer-1",
+      "kind": "STATE",
+      "expected": "UNKNOWN",
+      "observed": {
+        "availability": "OBSERVED",
+        "source": {
+          "componentId": "platform",
+          "method": "AUTHORIZED_TEST_PROBE",
+          "boundary": "SEPARATE_PROCESS"
+        },
+        "value": "UNKNOWN",
+        "evidenceRef": "example:incomplete:platform"
+      },
+      "result": "PASS"
+    },
+    {
+      "id": "restarted-platform-pendingAction",
+      "checkpoint": "restarted",
+      "metric": "pendingAction",
+      "subject": "transfer-1",
+      "kind": "STATE",
+      "expected": "REVERSE_DEBIT",
+      "observed": {
+        "availability": "OBSERVED",
+        "source": {
+          "componentId": "platform",
+          "method": "AUTHORIZED_TEST_PROBE",
+          "boundary": "SEPARATE_PROCESS"
+        },
+        "value": "REVERSE_DEBIT",
+        "evidenceRef": "example:incomplete:platform"
+      },
+      "result": "PASS"
+    },
+    {
+      "id": "restarted-platform-reserved",
+      "checkpoint": "restarted",
+      "metric": "reserved",
+      "subject": "auth-1",
+      "kind": "MONEY",
+      "expected": "50.00000000",
+      "currency": "USD",
+      "observed": {
+        "availability": "OBSERVED",
+        "source": {
+          "componentId": "platform",
+          "method": "AUTHORIZED_TEST_PROBE",
+          "boundary": "SEPARATE_PROCESS"
+        },
+        "value": "50.00000000",
+        "evidenceRef": "example:incomplete:platform"
+      },
+      "result": "PASS"
+    },
+    {
+      "id": "restarted-store-fulfilments",
+      "checkpoint": "restarted",
+      "metric": "fulfilments",
+      "subject": "order-1",
+      "kind": "COUNT",
+      "expected": 0,
+      "observed": {
+        "availability": "OBSERVED",
+        "source": {
+          "componentId": "store",
+          "method": "AUTHORIZED_TEST_PROBE",
+          "boundary": "SEPARATE_PROCESS"
+        },
+        "value": 0,
+        "evidenceRef": "example:incomplete:store"
+      },
+      "result": "PASS"
+    },
+    {
+      "id": "restarted-platform-replacementAttempts",
+      "checkpoint": "restarted",
+      "metric": "replacementAttempts",
+      "subject": "order-1",
+      "kind": "COUNT",
+      "expected": 0,
+      "observed": {
+        "availability": "OBSERVED",
+        "source": {
+          "componentId": "platform",
+          "method": "AUTHORIZED_TEST_PROBE",
+          "boundary": "SEPARATE_PROCESS"
+        },
+        "value": 0,
+        "evidenceRef": "example:incomplete:platform"
+      },
+      "result": "PASS"
+    },
+    {
+      "id": "retained-buyer-debit-1",
+      "checkpoint": "restarted",
+      "metric": "recordPresent",
+      "subject": "buyer/debit-1",
+      "kind": "FLAG",
+      "expected": true,
+      "observed": {
+        "availability": "OBSERVED",
+        "source": {
+          "componentId": "buyer",
+          "method": "AUTHORIZED_TEST_PROBE",
+          "boundary": "SEPARATE_PROCESS"
+        },
+        "value": true,
+        "evidenceRef": "example:incomplete:buyer"
+      },
+      "result": "PASS"
+    },
+    {
+      "id": "retained-buyer-reversal-1",
+      "checkpoint": "restarted",
+      "metric": "recordPresent",
+      "subject": "buyer/reversal-1",
+      "kind": "FLAG",
+      "expected": true,
+      "observed": {
+        "availability": "OBSERVED",
+        "source": {
+          "componentId": "buyer",
+          "method": "AUTHORIZED_TEST_PROBE",
+          "boundary": "SEPARATE_PROCESS"
+        },
+        "value": true,
+        "evidenceRef": "example:incomplete:buyer"
+      },
+      "result": "PASS"
+    },
+    {
+      "id": "retained-seller-credit-refusal-1",
+      "checkpoint": "restarted",
+      "metric": "recordPresent",
+      "subject": "seller/credit-refusal-1",
+      "kind": "FLAG",
+      "expected": true,
+      "observed": {
+        "availability": "OBSERVED",
+        "source": {
+          "componentId": "seller",
+          "method": "AUTHORIZED_TEST_PROBE",
+          "boundary": "SEPARATE_PROCESS"
+        },
+        "value": true,
+        "evidenceRef": "example:incomplete:seller"
+      },
+      "result": "PASS"
+    },
+    {
+      "id": "retained-platform-transfer-1",
+      "checkpoint": "restarted",
+      "metric": "recordPresent",
+      "subject": "platform/transfer-1",
+      "kind": "FLAG",
+      "expected": true,
+      "observed": {
+        "availability": "OBSERVED",
+        "source": {
+          "componentId": "platform",
+          "method": "AUTHORIZED_TEST_PROBE",
+          "boundary": "SEPARATE_PROCESS"
+        },
+        "value": true,
+        "evidenceRef": "example:incomplete:platform"
+      },
+      "result": "PASS"
+    },
+    {
+      "id": "retained-store-order-1",
+      "checkpoint": "restarted",
+      "metric": "recordPresent",
+      "subject": "store/order-1",
+      "kind": "FLAG",
+      "expected": true,
+      "observed": {
+        "availability": "UNAVAILABLE",
+        "source": {
+          "componentId": "store",
+          "method": "AUTHORIZED_TEST_PROBE",
+          "boundary": "SEPARATE_PROCESS"
+        },
+        "reason": "STORE_PROBE_OFFLINE"
+      },
+      "result": "INCOMPLETE"
+    },
+    {
+      "id": "resolved-state",
+      "checkpoint": "resolved",
+      "metric": "state",
+      "subject": "transfer-1",
+      "kind": "STATE",
+      "expected": "REJECTED",
+      "observed": {
+        "availability": "OBSERVED",
+        "source": {
+          "componentId": "platform",
+          "method": "AUTHORIZED_TEST_PROBE",
+          "boundary": "SEPARATE_PROCESS"
+        },
+        "value": "REJECTED",
+        "evidenceRef": "example:incomplete:platform"
+      },
+      "result": "PASS"
+    },
+    {
+      "id": "resolved-buyer-appliedDebits",
+      "checkpoint": "resolved",
+      "metric": "appliedDebits",
+      "subject": "transfer-1",
+      "kind": "COUNT",
+      "expected": 1,
+      "observed": {
+        "availability": "OBSERVED",
+        "source": {
+          "componentId": "buyer",
+          "method": "AUTHORIZED_TEST_PROBE",
+          "boundary": "SEPARATE_PROCESS"
+        },
+        "value": 1,
+        "evidenceRef": "example:incomplete:buyer"
+      },
+      "result": "PASS"
+    },
+    {
+      "id": "resolved-seller-appliedCredits",
+      "checkpoint": "resolved",
+      "metric": "appliedCredits",
+      "subject": "transfer-1",
+      "kind": "COUNT",
+      "expected": 0,
+      "observed": {
+        "availability": "OBSERVED",
+        "source": {
+          "componentId": "seller",
+          "method": "AUTHORIZED_TEST_PROBE",
+          "boundary": "SEPARATE_PROCESS"
+        },
+        "value": 0,
+        "evidenceRef": "example:incomplete:seller"
+      },
+      "result": "PASS"
+    },
+    {
+      "id": "resolved-buyer-appliedReversals",
+      "checkpoint": "resolved",
+      "metric": "appliedReversals",
+      "subject": "transfer-1",
+      "kind": "COUNT",
+      "expected": 1,
+      "observed": {
+        "availability": "OBSERVED",
+        "source": {
+          "componentId": "buyer",
+          "method": "AUTHORIZED_TEST_PROBE",
+          "boundary": "SEPARATE_PROCESS"
+        },
+        "value": 1,
+        "evidenceRef": "example:incomplete:buyer"
+      },
+      "result": "PASS"
+    },
+    {
+      "id": "released-platform-reserved",
+      "checkpoint": "released",
+      "metric": "reserved",
+      "subject": "auth-1",
+      "kind": "MONEY",
+      "expected": "0.00000000",
+      "currency": "USD",
+      "observed": {
+        "availability": "OBSERVED",
+        "source": {
+          "componentId": "platform",
+          "method": "AUTHORIZED_TEST_PROBE",
+          "boundary": "SEPARATE_PROCESS"
+        },
+        "value": "0.00000000",
+        "evidenceRef": "example:incomplete:platform"
+      },
+      "result": "PASS"
+    },
+    {
+      "id": "terminal-replay-platform-state",
+      "checkpoint": "terminal-replay",
+      "metric": "state",
+      "subject": "transfer-1",
+      "kind": "STATE",
+      "expected": "REJECTED",
+      "observed": {
+        "availability": "OBSERVED",
+        "source": {
+          "componentId": "platform",
+          "method": "AUTHORIZED_TEST_PROBE",
+          "boundary": "SEPARATE_PROCESS"
+        },
+        "value": "REJECTED",
+        "evidenceRef": "example:incomplete:platform"
+      },
+      "result": "PASS"
+    },
+    {
+      "id": "terminal-replay-buyer-appliedDebits",
+      "checkpoint": "terminal-replay",
+      "metric": "appliedDebits",
+      "subject": "transfer-1",
+      "kind": "COUNT",
+      "expected": 1,
+      "observed": {
+        "availability": "OBSERVED",
+        "source": {
+          "componentId": "buyer",
+          "method": "AUTHORIZED_TEST_PROBE",
+          "boundary": "SEPARATE_PROCESS"
+        },
+        "value": 1,
+        "evidenceRef": "example:incomplete:buyer"
+      },
+      "result": "PASS"
+    },
+    {
+      "id": "terminal-replay-seller-appliedCredits",
+      "checkpoint": "terminal-replay",
+      "metric": "appliedCredits",
+      "subject": "transfer-1",
+      "kind": "COUNT",
+      "expected": 0,
+      "observed": {
+        "availability": "OBSERVED",
+        "source": {
+          "componentId": "seller",
+          "method": "AUTHORIZED_TEST_PROBE",
+          "boundary": "SEPARATE_PROCESS"
+        },
+        "value": 0,
+        "evidenceRef": "example:incomplete:seller"
+      },
+      "result": "PASS"
+    },
+    {
+      "id": "terminal-replay-buyer-appliedReversals",
+      "checkpoint": "terminal-replay",
+      "metric": "appliedReversals",
+      "subject": "transfer-1",
+      "kind": "COUNT",
+      "expected": 1,
+      "observed": {
+        "availability": "OBSERVED",
+        "source": {
+          "componentId": "buyer",
+          "method": "AUTHORIZED_TEST_PROBE",
+          "boundary": "SEPARATE_PROCESS"
+        },
+        "value": 1,
+        "evidenceRef": "example:incomplete:buyer"
+      },
+      "result": "PASS"
+    },
+    {
+      "id": "terminal-replay-platform-reserved",
+      "checkpoint": "terminal-replay",
+      "metric": "reserved",
+      "subject": "auth-1",
+      "kind": "MONEY",
+      "expected": "0.00000000",
+      "currency": "USD",
+      "observed": {
+        "availability": "OBSERVED",
+        "source": {
+          "componentId": "platform",
+          "method": "AUTHORIZED_TEST_PROBE",
+          "boundary": "SEPARATE_PROCESS"
+        },
+        "value": "0.00000000",
+        "evidenceRef": "example:incomplete:platform"
+      },
+      "result": "PASS"
+    },
+    {
+      "id": "terminal-replay-buyer-balance",
+      "checkpoint": "terminal-replay",
+      "metric": "balance",
+      "subject": "buyer/account",
+      "kind": "MONEY",
+      "expected": "100.00000000",
+      "currency": "USD",
+      "observed": {
+        "availability": "OBSERVED",
+        "source": {
+          "componentId": "buyer",
+          "method": "AUTHORIZED_TEST_PROBE",
+          "boundary": "SEPARATE_PROCESS"
+        },
+        "value": "100.00000000",
+        "evidenceRef": "example:incomplete:buyer"
+      },
+      "result": "PASS"
+    },
+    {
+      "id": "terminal-replay-buyer-netMovement",
+      "checkpoint": "terminal-replay",
+      "metric": "netMovement",
+      "subject": "buyer/account",
+      "kind": "MONEY",
+      "expected": "0.00000000",
+      "currency": "USD",
+      "observed": {
+        "availability": "OBSERVED",
+        "source": {
+          "componentId": "buyer",
+          "method": "AUTHORIZED_TEST_PROBE",
+          "boundary": "SEPARATE_PROCESS"
+        },
+        "value": "0.00000000",
+        "evidenceRef": "example:incomplete:buyer"
+      },
+      "result": "PASS"
+    },
+    {
+      "id": "terminal-replay-seller-balance",
+      "checkpoint": "terminal-replay",
+      "metric": "balance",
+      "subject": "seller/account",
+      "kind": "MONEY",
+      "expected": "20.00000000",
+      "currency": "USD",
+      "observed": {
+        "availability": "OBSERVED",
+        "source": {
+          "componentId": "seller",
+          "method": "AUTHORIZED_TEST_PROBE",
+          "boundary": "SEPARATE_PROCESS"
+        },
+        "value": "20.00000000",
+        "evidenceRef": "example:incomplete:seller"
+      },
+      "result": "PASS"
+    },
+    {
+      "id": "terminal-replay-seller-netMovement",
+      "checkpoint": "terminal-replay",
+      "metric": "netMovement",
+      "subject": "seller/account",
+      "kind": "MONEY",
+      "expected": "0.00000000",
+      "currency": "USD",
+      "observed": {
+        "availability": "OBSERVED",
+        "source": {
+          "componentId": "seller",
+          "method": "AUTHORIZED_TEST_PROBE",
+          "boundary": "SEPARATE_PROCESS"
+        },
+        "value": "0.00000000",
+        "evidenceRef": "example:incomplete:seller"
+      },
+      "result": "PASS"
+    },
+    {
+      "id": "terminal-replay-platform-captureJournals",
+      "checkpoint": "terminal-replay",
+      "metric": "captureJournals",
+      "subject": "order-1",
+      "kind": "COUNT",
+      "expected": 0,
+      "observed": {
+        "availability": "OBSERVED",
+        "source": {
+          "componentId": "platform",
+          "method": "AUTHORIZED_TEST_PROBE",
+          "boundary": "SEPARATE_PROCESS"
+        },
+        "value": 0,
+        "evidenceRef": "example:incomplete:platform"
+      },
+      "result": "PASS"
+    },
+    {
+      "id": "terminal-replay-platform-collections",
+      "checkpoint": "terminal-replay",
+      "metric": "collections",
+      "subject": "order-1",
+      "kind": "COUNT",
+      "expected": 0,
+      "observed": {
+        "availability": "OBSERVED",
+        "source": {
+          "componentId": "platform",
+          "method": "AUTHORIZED_TEST_PROBE",
+          "boundary": "SEPARATE_PROCESS"
+        },
+        "value": 0,
+        "evidenceRef": "example:incomplete:platform"
+      },
+      "result": "PASS"
+    },
+    {
+      "id": "terminal-replay-platform-paidEvents",
+      "checkpoint": "terminal-replay",
+      "metric": "paidEvents",
+      "subject": "order-1",
+      "kind": "COUNT",
+      "expected": 0,
+      "observed": {
+        "availability": "OBSERVED",
+        "source": {
+          "componentId": "platform",
+          "method": "AUTHORIZED_TEST_PROBE",
+          "boundary": "SEPARATE_PROCESS"
+        },
+        "value": 0,
+        "evidenceRef": "example:incomplete:platform"
+      },
+      "result": "PASS"
+    },
+    {
+      "id": "terminal-replay-store-fulfilments",
+      "checkpoint": "terminal-replay",
+      "metric": "fulfilments",
+      "subject": "order-1",
+      "kind": "COUNT",
+      "expected": 0,
+      "observed": {
+        "availability": "OBSERVED",
+        "source": {
+          "componentId": "store",
+          "method": "AUTHORIZED_TEST_PROBE",
+          "boundary": "SEPARATE_PROCESS"
+        },
+        "value": 0,
+        "evidenceRef": "example:incomplete:store"
+      },
+      "result": "PASS"
+    },
+    {
+      "id": "terminal-replay-store-shippingJobs",
+      "checkpoint": "terminal-replay",
+      "metric": "shippingJobs",
+      "subject": "order-1",
+      "kind": "COUNT",
+      "expected": 0,
+      "observed": {
+        "availability": "UNAVAILABLE",
+        "source": {
+          "componentId": "store",
+          "method": "AUTHORIZED_TEST_PROBE",
+          "boundary": "SEPARATE_PROCESS"
+        },
+        "reason": "STORE_PROBE_OFFLINE"
+      },
+      "result": "INCOMPLETE"
+    }
+  ]
+}

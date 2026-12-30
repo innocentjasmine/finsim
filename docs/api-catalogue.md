@@ -28,7 +28,7 @@ Per [`CONTRIBUTING.md`](../CONTRIBUTING.md), an **Architecture Decision Record**
 - **Local-sandbox authentication boundary:** Per [`SECURITY.md`](../SECURITY.md), FinSim has **no user accounts or RBAC**. Hosted `prod` deployments guard administrative registry/fault routes behind an optional operator bearer token (`FINSIM_ADMIN_TOKEN`), while synthetic transfer, resolve, and ATM withdrawal endpoints remain open and must not be exposed to untrusted networks if a public shared sandbox is unacceptable.
 - **`prod` profile SSRF protection ([`application-prod.yml`](../finsim-api/src/main/resources/application-prod.yml)):** `finsim.registry.allow-private-addresses` defaults to `false` (`FINSIM_REGISTRY_ALLOW_PRIVATE_ADDRESSES=false`), blocking RFC 1918, loopback, CGNAT (`100.64.0.0/10`), IPv6 ULA (`fc00::/7`), and link-local cloud metadata addresses (`169.254.169.254`, `fe80::/10`) while allowing only explicit `FINSIM_REGISTRY_INTERNAL_HOSTS` (see [`docs/deployment-oracle-cloud.md`](deployment-oracle-cloud.md)).
 - **`prod` simulation-control guard ([ADR 0003](adr/0003-virtual-clock-api-and-control-guard.md), [ADR 0005](adr/0005-simulation-snapshot-reset-restore.md)):** `finsim.simulation.control-enabled` defaults to `true` locally and `false` in `prod` (`FINSIM_SIMULATION_CONTROL_ENABLED=false`). `SimulationControlGuard` rejects mutating simulation-control endpoints (`POST /api/v1/clock/advance`, `POST /api/v1/simulations/snapshots`, `POST /api/v1/simulations/snapshots/{snapshotId}/restore`, and `POST /api/v1/simulations/reset`) with `403 SIMULATION_CONTROL_DISABLED` when disabled.
-- **Hosted mutating-endpoint & Cockpit guards ([#177](https://github.com/mhnuk2007/finsim/issues/177)):** `AdminGuardInterceptor` enforces two `prod`-default-`false` toggles—`finsim.platform.admin-enabled` (`FINSIM_PLATFORM_ADMIN_ENABLED`) for registry mutations (`POST /api/v1/networks`, `POST /api/v1/institutions`, `PATCH /api/v1/institutions/{id}`, `POST /api/v1/networks/{networkId}/members`, `DELETE /api/v1/networks/{networkId}/members/{institutionId}`) and `finsim.platform.fault-injection-enabled` (`FINSIM_PLATFORM_FAULT_INJECTION_ENABLED`) for fault mutations (`POST /api/v1/faults`, `DELETE /api/v1/faults`, `DELETE /api/v1/faults/{faultId}`)—returning `403 ADMIN_DISABLED` unless an operator supplies `Authorization: Bearer $FINSIM_ADMIN_TOKEN` (minimum 32 characters). Web Cockpit token/read-only `prod` mode shipped in [`#214`](https://github.com/mhnuk2007/finsim/issues/214)/[`#274`](https://github.com/mhnuk2007/finsim/pull/274); CLI `--admin-token` ([`#280`](https://github.com/mhnuk2007/finsim/issues/280)) and hosted-demo transfer rate limits/DB cleanup ([`#281`](https://github.com/mhnuk2007/finsim/issues/281)) remain tracked as `#177` follow-ups.
+- **Hosted mutating-endpoint & Cockpit guards ([#177](https://github.com/mhnuk2007/finsim/issues/177)):** `AdminGuardInterceptor` enforces two `prod`-default-`false` toggles—`finsim.platform.admin-enabled` (`FINSIM_PLATFORM_ADMIN_ENABLED`) for registry mutations (`POST /api/v1/networks`, `POST /api/v1/institutions`, `PATCH /api/v1/institutions/{id}`, `POST /api/v1/networks/{networkId}/members`, `DELETE /api/v1/networks/{networkId}/members/{institutionId}`) and `finsim.platform.fault-injection-enabled` (`FINSIM_PLATFORM_FAULT_INJECTION_ENABLED`) for fault mutations (`POST /api/v1/faults`, `DELETE /api/v1/faults`, `DELETE /api/v1/faults/{faultId}`)—returning `403 ADMIN_DISABLED` unless an operator supplies `Authorization: Bearer $FINSIM_ADMIN_TOKEN` (minimum 32 characters). Web Cockpit token/read-only `prod` mode shipped in [`#214`](https://github.com/mhnuk2007/finsim/issues/214)/[`#274`](https://github.com/mhnuk2007/finsim/pull/274) and CLI `--admin-token` / `FINSIM_ADMIN_TOKEN` shipped in [`#280`](https://github.com/mhnuk2007/finsim/issues/280)/[`#388`](https://github.com/mhnuk2007/finsim/pull/388); hosted-demo transfer rate limits/DB cleanup ([`#281`](https://github.com/mhnuk2007/finsim/issues/281)) remain tracked as `#177` follow-ups.
 
 ---
 
@@ -69,6 +69,23 @@ Implemented by FinSim (`finsim-registry` and `finsim-api`) and called by develop
 
 Registration and network administration calls use natural-key idempotency instead of an `Idempotency-Key` header (see [`docs/registry.md`](registry.md)).
 
+### Idempotency and retry summary
+
+The `Idempotency-Key` header is operation-specific; an ignored header does not make an operation replay-safe.
+
+| Operation | `Idempotency-Key` | Retry guidance |
+|---|---|---|
+| `POST /api/v1/networks/{networkId}/transfers` | Required, 8–128 characters | Replaying the identical payload with the original key in the same run returns `200`, unless the original transfer is `UNKNOWN` or stale `IN_PROGRESS`, which return `409 RECONCILIATION_REQUIRED`; resolve the original transfer before retrying. A changed payload returns `409 IDEMPOTENCY_CONFLICT`. |
+| `POST /api/v1/networks/{networkId}/atm/withdrawals` | Required | Reuse the original key for the withdrawal and reconcile an uncertain result. |
+| Authorization authorize/capture/void routes | Required | Reuse the original key and authorization identity; reconcile uncertain captures before further capture or void actions. |
+| `POST /api/v1/faults` | Ignored; no replay key | Repeated requests create fault-rule decisions separately. Verify the active rule list or remove duplicates instead of assuming retry idempotency. |
+| Registry create/register/member mutations | Not required; natural keys or existing resource IDs provide identity | An identical create/member operation may return the existing resource or `200`/`204`; conflicting definitions return `409`/`400` according to the route. |
+| Clock advance and snapshot/restore/reset mutations | No `Idempotency-Key` contract | Reconcile lifecycle status and return codes after a lost response; do not treat a transport timeout as a rollback. |
+
+Transfers and ATM withdrawals share a key namespace within each simulation run. Reusing a key across these operations returns `409 IDEMPOTENCY_CONFLICT` in either order, even when the payment fields match. For a retry of the same operation, equivalent amounts such as `10.00` and `10.00000000` match. A new run can reuse the key.
+
+The catalogue also records route-specific status codes below. An `Idempotency-Key` on a route without a documented replay guarantee is not an implementation contract.
+
 | Method & Path | Status | HTTP Statuses | Purpose & Notes |
 |---|---|---|---|
 | `POST /api/v1/institutions` | `[Implemented]` | `201`, `200`, `400`, `403`, `409` | Register an institution (identical repeat returns `200`; conflicting definition returns `409 INSTITUTION_ALREADY_EXISTS`; private `baseUrl` checks enforced; `403 ADMIN_DISABLED` when registry administration is disabled without `adminBearer`). |
@@ -86,11 +103,11 @@ Registration and network administration calls use natural-key idempotency instea
 
 | Method & Path | Status | HTTP Statuses | Purpose & Notes |
 |---|---|---|---|
-| `POST /api/v1/networks/{networkId}/transfers` | `[Implemented]` | `201`, `200`, `400`, `404`, `409` | Supply `Idempotency-Key`. A new transfer returns `201` even if its state is `REJECTED`. Check `reasonCode` for routing or capability failures. An unknown network returns `404`. The same key and payload within the run return `200` unless the transfer is `UNKNOWN` (`409 RECONCILIATION_REQUIRED`). A changed payload returns `409 IDEMPOTENCY_CONFLICT`. |
+| `POST /api/v1/networks/{networkId}/transfers` | `[Implemented]` | `201`, `200`, `400`, `404`, `409` | Supply `Idempotency-Key`. A new transfer returns `201` even if its state is `REJECTED`. Check `reasonCode` for routing or capability failures. An unknown network returns `404`. The same key and payload within the run return `200` unless the transfer is `UNKNOWN` or stale `IN_PROGRESS` past `finsim.transfer.stale-in-progress-after` (default `PT30S`), which return `409 RECONCILIATION_REQUIRED` until resolved. A changed payload returns `409 IDEMPOTENCY_CONFLICT`. Inspect the returned state. |
 | `GET /api/v1/transfers` | `[Implemented]` | `200`, `400` | List transfers for the active or specified simulation run with network, state, and institution filters and pagination. See [ADR 0008](adr/0008-paginated-transfer-history-api.md). |
 | `GET /api/v1/transfers/{transactionId}` | `[Implemented]` | `200`, `404` | Fetch current transfer state (`CREATED`, `ACCEPTED`, `IN_PROGRESS`, `COMPLETED`, `REJECTED`, `UNKNOWN`) and stage history. |
 | `GET /api/v1/transfers/{transactionId}/trace` | `[Implemented]` | `200`, `404` | Fetch append-only execution trace (stages, outbound participant calls, injected faults, optional `virtualAt`, and `TIME_ADVANCED` events). |
-| `POST /api/v1/transfers/{transactionId}/resolve` | `[Implemented]` | `200`, `404`, `409` | Query institutions/ATMs to reconcile an `UNKNOWN` transaction per [ADR 0001](adr/0001-resolving-unknown-transfers.md) / [ADR 0002](adr/0002-atm-participant-and-partial-dispense.md). Retries are blocked (`409 RECONCILIATION_REQUIRED`) until resolved. |
+| `POST /api/v1/transfers/{transactionId}/resolve` | `[Implemented]` | `200`, `404`, `409` | Query institutions/ATMs to reconcile an `UNKNOWN` transaction, or claim a stale `IN_PROGRESS` one past `finsim.transfer.stale-in-progress-after` (default `PT30S`), per [ADR 0001](adr/0001-resolving-unknown-transfers.md) / [ADR 0002](adr/0002-atm-participant-and-partial-dispense.md). A fresh `IN_PROGRESS` transfer returns `409` as too early to reclaim; an already terminal transfer returns its existing result. Inspect the returned state. Retries are blocked (`409 RECONCILIATION_REQUIRED`) until resolved. |
 
 ### 2.3 ATM Withdrawals (`AtmWithdrawalController`)
 
@@ -119,7 +136,7 @@ The [Quickstart](quickstart.md#local-recovery) creates the same rule via the CLI
 | Method & Path | Status | HTTP Statuses | Purpose & Notes |
 |---|---|---|---|
 | `POST /api/v1/faults` | `[Implemented]` | `201`, `400`, `403` | Register a fault rule (`DELAY`, `TIMEOUT`, `DUPLICATE_DELIVERY`), optionally scoped by `stage`, `behavior` (`BEFORE_PROCESSING` default, or `RESPONSE_LOST_AFTER_PROCESSING` for `TIMEOUT`), `times`, and deterministic PRNG `seed` (`403 ADMIN_DISABLED` when `finsim.platform.fault-injection-enabled=false` without `adminBearer`). |
-| `GET /api/v1/faults` | `[Implemented]` | `200` | List active fault rules. |
+| `GET /api/v1/faults` | `[Implemented]` | `200` | List active fault rules in [evaluation order](contract-v1.md#overlapping-fault-rules). |
 | `DELETE /api/v1/faults` | `[Implemented]` | `204`, `403` | Atomically remove all active fault rules and reset PRNG evaluator state (`#193`/`#266`; `403 ADMIN_DISABLED` without `adminBearer`). |
 | `DELETE /api/v1/faults/{faultId}` | `[Implemented]` | `204`, `403`, `404` | Remove one fault rule by `faultId` (`403 ADMIN_DISABLED` without `adminBearer`). |
 
@@ -192,5 +209,5 @@ All M3 and Horizon routes are **`[Planned]`** and require an ADR before implemen
 | Simulation snapshots & reset | Plural `/api/v1/simulations/{snapshots,snapshots/{snapshotId}/restore,reset,status}` guarded by `SimulationControlGuard` | Singular `/api/v1/simulation/*` or `?snapshotId=` query restore |
 | Ledger HTTP reads | `/api/v1/ledger/balances`, `/api/v1/ledger/accounts/{institutionId}/{accountReference}/entries`, `/api/v1/ledger/transactions/{transactionId}` | Duplicate `/api/v1/accounts/...` paths or single-field account IDs |
 | Monetary precision | String decimal, `BigDecimal`, SQL `NUMERIC(22, 8)` | `float`, `double`, or reduced SQL scale |
-| Flyway migrations | Sequential after `V13__drop_legacy_institutions.sql` (`V14+`) | Colliding version numbers across PRs |
+| Flyway migrations | Sequential after `V17__fault_rule_registration_order.sql` (`V18+`) | Colliding version numbers across PRs |
 | Hosted `prod` safety | `finsim.simulation.control-enabled=false`, `finsim.platform.admin-enabled=false`, `finsim.platform.fault-injection-enabled=false`, `finsim.registry.allow-private-addresses=false` | Unprotected admin, fault, or clock/snapshot mutations in `prod` |

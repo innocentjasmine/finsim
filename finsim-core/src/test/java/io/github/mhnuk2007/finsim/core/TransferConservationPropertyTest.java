@@ -12,8 +12,9 @@ import net.jqwik.api.Property;
 import net.jqwik.api.Provide;
 
 /**
- * Property-based tests verifying core financial conservation, terminal state purity, and
- * idempotency invariants under randomized chaos sequences (Issue #24).
+ * Property-based tests verifying financial conservation and terminal state purity under randomized
+ * chaos sequences (Issue #24). TransferReplayPropertyTest in finsim-api exercises replay at the
+ * service boundary.
  */
 class TransferConservationPropertyTest {
 
@@ -34,8 +35,7 @@ class TransferConservationPropertyTest {
     RESOLVE_RETRY_CREDIT_REJECT,
     REVERSAL_TIMEOUT,
     REVERSAL_REJECT,
-    REVERSAL_SUCCESS,
-    DUPLICATE_RETRY
+    REVERSAL_SUCCESS
   }
 
   public record SimulationContext(
@@ -233,13 +233,6 @@ class TransferConservationPropertyTest {
             transfer.updateResolutionStatus(PendingAction.REVERSE_DEBIT, true, clock);
           }
         }
-        case DUPLICATE_RETRY -> {
-          // Idempotent retry: must not mutate state if terminal, must not double-credit/debit
-          if (transfer.getState().isTerminal()) {
-            // Invariant: Terminal state is immutable
-            assertThat(transfer.getState().isTerminal()).isTrue();
-          }
-        }
       }
 
       // Assert conservation invariant at every single step: Total money is conserved
@@ -274,42 +267,5 @@ class TransferConservationPropertyTest {
       // Must not claim success or definitive rejection while an outcome is in flight
       assertThat(transfer.getState().isTerminal()).isFalse();
     }
-  }
-
-  /**
-   * Property: Idempotent replay of an identical transfer request never applies additional
-   * mutations.
-   */
-  @Property(tries = 500)
-  void idempotentReplayPreservesBalances(
-      @ForAll("validBalances") BigDecimal initA,
-      @ForAll("validBalances") BigDecimal initB,
-      @ForAll("validTransferAmounts") BigDecimal amount,
-      @ForAll("validAmounts") int duplicateCount) {
-
-    AccountRef source = AccountRef.of("bank-a", "ACC-1");
-    AccountRef dest = AccountRef.of("bank-b", "ACC-2");
-    Money money = Money.of(amount.toPlainString(), "USD");
-
-    Transfer transfer =
-        Transfer.create(
-            "tx-idemp", "sandbox", "idemp-key-repeat", source, dest, money, "Ref", BASE_TIME);
-    transfer.accept("accepted", BASE_TIME.plusSeconds(1));
-    transfer.startProcessing("debit_source", BASE_TIME.plusSeconds(2));
-
-    BigDecimal balA = initA.subtract(amount);
-    BigDecimal balB = initB.add(amount);
-    transfer.complete("credit_destination", BASE_TIME.plusSeconds(3));
-
-    // Replay up to duplicateCount times
-    for (int i = 0; i < duplicateCount; i++) {
-      assertThat(transfer.getState()).isEqualTo(TransferState.COMPLETED);
-      assertThat(balA.add(balB)).isEqualByComparingTo(initA.add(initB));
-    }
-  }
-
-  @Provide
-  Arbitrary<Integer> validAmounts() {
-    return Arbitraries.integers().between(1, 20);
   }
 }

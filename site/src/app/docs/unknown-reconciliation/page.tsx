@@ -35,8 +35,11 @@ export default function UnknownReconciliationPage() {
         <p>Save the transaction ID. For an uncertain debit, check the sender first. For a confirmed debit with a missing credit reply, check the recipient. Resolve uses the existing transfer. A new key can start a separate payment.</p>
         <p>Try the <a className="underline" href="/quickstart#demo">lost credit exercise</a>. Expect UNKNOWN, then a successful status lookup and COMPLETED. The recipient balance stays at $550 after resolution in a fresh Demo tab.</p>
         <p>
-          A missing leg should return <code>404 LEG_NOT_FOUND</code>. An empty successful response
-          can still be misread as absence (<a className="underline" href={`${REPO_ISSUES}/305`}>#305</a>).
+          A missing leg must return <code>404 LEG_NOT_FOUND</code> with a nonblank error message.
+          Empty, malformed, or mismatched payment leg replies leave the transfer{" "}
+          <code>UNKNOWN</code> without issuing another debit, credit, or reversal (
+          <a className="underline" href={`${REPO_ISSUES}/305`}>#305</a> /{" "}
+          <a className="underline" href={`${REPO_BLOB}/docs/contract-v1.md`}>contract-v1.md</a>).
         </p>
       </section>
 

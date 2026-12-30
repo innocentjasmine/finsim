@@ -11,7 +11,16 @@ import org.springframework.stereotype.Repository;
 @Repository
 public interface FaultRuleRepository extends JpaRepository<FaultRuleEntity, String> {
 
-  List<FaultRuleEntity> findByTargetInstitutionIgnoreCase(String targetInstitution);
+  @Query(value = "select nextval('fault_rule_registration_seq')", nativeQuery = true)
+  long nextRegistrationOrder();
+
+  @Query("select f from FaultRuleEntity f order by f.registrationOrder, f.id")
+  List<FaultRuleEntity> findInRegistrationOrder();
+
+  @Query(
+      "select f from FaultRuleEntity f where upper(f.targetInstitution) = upper(:target) order by f.registrationOrder, f.id")
+  List<FaultRuleEntity> findByTargetInstitutionIgnoreCase(
+      @Param("target") String targetInstitution);
 
   @Modifying(flushAutomatically = true, clearAutomatically = true)
   @Query(

@@ -34,7 +34,7 @@ export function CopyCode({ code }: CopyCodeProps) {
         {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
         <span>{copied ? "Copied" : "Copy"}</span>
       </button>
-      <pre className="max-w-full p-4 pt-14 overflow-x-auto leading-relaxed">
+      <pre className="min-w-0 max-w-full p-4 pt-14 overflow-x-auto leading-relaxed">
         <code>{code}</code>
       </pre>
       <span role="status" className={failed ? "block px-4 pb-3" : "sr-only"}>

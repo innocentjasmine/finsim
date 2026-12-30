@@ -120,6 +120,7 @@ interface DemoState {
   seq: number;
   faultSeq: number;
   virtualOffsetMs: number;
+  changed: boolean;
 }
 
 function createInitialState(): DemoState {
@@ -183,6 +184,7 @@ function createInitialState(): DemoState {
     seq: 1,
     faultSeq: 1,
     virtualOffsetMs: 0,
+    changed: false,
   };
 }
 
@@ -190,6 +192,27 @@ let state: DemoState = createInitialState();
 
 export function resetDemoEngine(): void {
   state = createInitialState();
+}
+
+/** Whether a reset would lose anything: a payment, a fault rule, a member or clock time. */
+export function hasDemoChanges(): boolean {
+  return state.changed;
+}
+
+/**
+ * Binds a change to the state it was requested in. If a reset replaces that state before the
+ * change runs, it is rejected instead of being applied to the new state.
+ */
+export function bindDemoChange<T>(change: () => T): () => T {
+  const requestedIn = state;
+  return () => {
+    if (state !== requestedIn) {
+      throw new DemoApiError(409, "DEMO_RESET", "Demo was reset before this change ran.");
+    }
+    const result = change();
+    state.changed = true;
+    return result;
+  };
 }
 
 export function setDemoStatusQueryOverride(
@@ -812,7 +835,7 @@ function reverseAppliedDebitAndReject(
     events.push({
       ...step(5),
       kind: "FAULT_INJECTED",
-      stage: "RESOLUTION",
+      stage: reversalStage === "REVERSAL" ? "REVERSAL" : "RESOLUTION",
       target: transfer.from.institutionId,
       faultId: reversalFault.faultId,
     });
@@ -941,9 +964,34 @@ function reverseAppliedDebitAndReject(
       stage: "REVERSAL",
       target: transfer.from.institutionId,
       request: revRequest,
-      response: { status: "REJECTED", leg: "CREDIT", reversalOf: txId, reasonCode: revErrCode, message: revErrMsg },
+      response: {
+        status: "REJECTED",
+        leg: "CREDIT",
+        reversalOf: txId,
+        reasonCode: revErrCode,
+        message: revErrMsg,
+        idempotentReplay: false,
+      },
       durationMs: 26,
     });
+    if (reversalFault?.type === "DUPLICATE_DELIVERY") {
+      events.push({
+        ...step(16),
+        kind: "OUTBOUND_CALL",
+        stage: "REVERSAL",
+        target: transfer.from.institutionId,
+        request: revRequest,
+        response: {
+          status: "REJECTED",
+          leg: "CREDIT",
+          reversalOf: txId,
+          reasonCode: revErrCode,
+          message: revErrMsg,
+          idempotentReplay: true,
+        },
+        durationMs: 16,
+      });
+    }
     if (transfer.state !== "UNKNOWN") {
       events.push({
         ...step(2),
@@ -993,9 +1041,32 @@ function reverseAppliedDebitAndReject(
     stage: "REVERSAL",
     target: transfer.from.institutionId,
     request: revRequest,
-    response: { status: "COMPLETED", leg: "CREDIT", reversalOf: txId, provenance: "SYNTHETIC" },
+    response: {
+      status: "COMPLETED",
+      leg: "CREDIT",
+      reversalOf: txId,
+      provenance: "SYNTHETIC",
+      idempotentReplay: false,
+    },
     durationMs: revDelay,
   });
+  if (reversalFault?.type === "DUPLICATE_DELIVERY") {
+    events.push({
+      ...step(16),
+      kind: "OUTBOUND_CALL",
+      stage: "REVERSAL",
+      target: transfer.from.institutionId,
+      request: revRequest,
+      response: {
+        status: "COMPLETED",
+        leg: "CREDIT",
+        reversalOf: txId,
+        provenance: "SYNTHETIC",
+        idempotentReplay: true,
+      },
+      durationMs: 16,
+    });
+  }
   events.push({
     ...step(3),
     kind: "STATE_CHANGE",
@@ -1636,9 +1707,26 @@ export const demoEngine = {
           status: "REJECTED",
           reasonCode: debitCheck.reasonCode,
           message: debitCheck.message,
+          idempotentReplay: false,
         },
         durationMs: debitDelay,
       });
+      if (debitFault?.type === "DUPLICATE_DELIVERY") {
+        events.push({
+          ...step(18),
+          kind: "OUTBOUND_CALL",
+          stage: "DEBIT_LEG",
+          target: req.from.institutionId,
+          request: debitReqPayload,
+          response: {
+            status: "REJECTED",
+            reasonCode: debitCheck.reasonCode,
+            message: debitCheck.message,
+            idempotentReplay: true,
+          },
+          durationMs: 18,
+        });
+      }
       events.push({
         ...step(2),
         kind: "STATE_CHANGE",
@@ -1806,9 +1894,26 @@ export const demoEngine = {
           status: "REJECTED",
           reasonCode: creditCheck.reasonCode,
           message: creditCheck.message,
+          idempotentReplay: false,
         },
         durationMs: creditDelay,
       });
+      if (creditFault?.type === "DUPLICATE_DELIVERY") {
+        events.push({
+          ...step(16),
+          kind: "OUTBOUND_CALL",
+          stage: "CREDIT_LEG",
+          target: req.to.institutionId,
+          request: creditReqPayload,
+          response: {
+            status: "REJECTED",
+            reasonCode: creditCheck.reasonCode,
+            message: creditCheck.message,
+            idempotentReplay: true,
+          },
+          durationMs: 16,
+        });
+      }
       stages.push({
         stage: "CREDIT_LEG",
         outcome: "REJECTED",

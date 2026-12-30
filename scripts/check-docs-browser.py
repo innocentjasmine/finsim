@@ -11,7 +11,7 @@ from urllib.parse import parse_qs, urlsplit
 from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
-WIDTHS = (360, 390, 768, 1024, 1363, 1366)
+WIDTHS = (320, 360, 390, 683, 768, 1024, 1363, 1366)
 SAMPLES = json.loads((ROOT / "site/src/lib/payment-example.json").read_text(encoding="utf-8"))
 
 
@@ -24,6 +24,25 @@ def check_width(page):
     if page.evaluate("document.documentElement.scrollWidth > window.innerWidth"):
         raise AssertionError("Page scrolls horizontally")
 
+
+
+def check_recorder_bounds(page, width):
+    bounds = page.evaluate(
+        """() => {
+          const tablist = document.querySelector('[role="tablist"][aria-label="ADR 0001 steps"]');
+          const pre = tablist.closest('section').querySelector('pre'); const panel = tablist.nextElementSibling;
+          const rect = (el) => { const r = el.getBoundingClientRect(); return [r.left, r.right]; };
+          return { tablist: rect(tablist), panel: rect(panel), pre: rect(pre),
+                   overflowX: getComputedStyle(pre).overflowX,
+                   scrollWidth: pre.scrollWidth, clientWidth: pre.clientWidth };
+        }"""
+    )
+    for name in ("tablist", "panel", "pre"):
+        left, right = bounds[name]
+        if left < -1 or right > width + 1:
+            raise AssertionError(f"Recorder {name} outside viewport {bounds}")
+    if bounds["overflowX"] not in ("auto", "scroll"):
+        raise AssertionError(f"Recorder example does not scroll internally {bounds}")
 
 def check_recorder(page, origin, theme):
     page.goto(origin)
@@ -44,6 +63,7 @@ def check_recorder(page, origin, theme):
                 tab.press("Enter")
                 expect(tab).to_have_attribute("aria-selected", "true")
                 check_width(page)
+                check_recorder_bounds(page, width)
                 if index >= 2:
                     continue
                 button = recorder.get_by_role("button", name="Copy code")
@@ -80,6 +100,136 @@ def check_demo(page, origin):
         raise AssertionError(f"Unexpected Demo navigation from Quickstart {query}")
 
 
+def check_roadmap(page, origin):
+    page.goto(origin + "/roadmap/#availability")
+    page.set_viewport_size({"width": 360, "height": 850})
+    check_width(page)
+    region = page.get_by_role("region", name="Availability by interface table")
+    expect(region).to_be_visible()
+    headers = region.locator("thead th").all_inner_texts()
+    if headers != ["Feature", "Demo", "Live API", "CLI", "Cockpit", "Next step"]:
+        raise AssertionError(f"Roadmap availability headers changed: {headers}")
+    scopes = region.locator("thead th").evaluate_all("els => els.map(el => el.scope)")
+    if scopes != ["col"] * len(headers):
+        raise AssertionError(f"Roadmap headers must use scope=col: {scopes}")
+    if "Demo, Live API, CLI and Cockpit" not in region.locator("caption").inner_text():
+        raise AssertionError("Roadmap table caption missing")
+    rows = region.locator("tbody tr")
+    if rows.count() < 10:
+        raise AssertionError(f"Roadmap availability rows missing: {rows.count()}")
+    for i in range(rows.count()):
+        cells = rows.nth(i).locator("td")
+        if cells.count() != 5:
+            raise AssertionError(f"Roadmap row {i} must have 5 cells")
+        link = cells.nth(4).locator("a")
+        if link.count() != 1 or not link.get_attribute("href"):
+            raise AssertionError(f"Roadmap row {i} next step must be a link")
+    overflow = region.evaluate("el => getComputedStyle(el).overflowX")
+    if overflow not in ("auto", "scroll"):
+        raise AssertionError(f"Roadmap table must scroll internally on mobile: {overflow}")
+
+
+def check_inside(locator, width, height, label, top=0):
+    box = locator.bounding_box()
+    if not box or box["x"] < 0 or box["y"] < top or box["x"] + box["width"] > width or box["y"] + box["height"] > height:
+        raise AssertionError(f"{label} outside viewport {width}x{height} (top {top}): {box}")
+
+
+def check_header_breakpoints(page, origin):
+    page.goto(origin + "/quickstart/")
+    desktop_nav = page.get_by_role("navigation", name="Primary navigation")
+    menu = page.get_by_role("button", name="Toggle navigation menu")
+    theme = page.get_by_role("button", name="Toggle color theme")
+    brand = page.get_by_role("link", name="FinSim", exact=True).first
+    for width, size in ((768, 100), (1023, 100), (1024, 100), (1023, 200), (1024, 200), (1024, 100)):
+        page.set_viewport_size({"width": width, "height": 850})
+        page.evaluate("(size) => document.documentElement.style.fontSize = size + '%'", size)
+        page.evaluate("() => document.fonts.ready")
+        check_width(page)
+        brand.focus()
+        check_inside(brand, width, 68, "Brand")
+        if width < 1024 or size == 200:
+            expect(desktop_nav).to_be_hidden()
+            expect(menu).to_be_visible()
+            for control in (theme, menu):
+                page.keyboard.press("Tab")
+                expect(control).to_be_focused()
+                check_inside(control, width, 68, "Compact header control")
+            page.keyboard.press("Enter")
+            mobile = page.get_by_role("navigation", name="Mobile navigation")
+            expect(mobile).to_be_visible()
+            for link in mobile.get_by_role("link").all():
+                page.keyboard.press("Tab")
+                expect(link).to_be_focused()
+                check_inside(link, width, 850, "Focused mobile link", top=68)
+            menu.click()
+            expect(mobile).to_be_hidden()
+        else:
+            expect(desktop_nav).to_be_visible()
+            expect(menu).to_be_hidden()
+            links = desktop_nav.get_by_role("link").all()
+            if not links:
+                raise AssertionError("Desktop navigation has no links")
+            for link in links:
+                page.keyboard.press("Tab")
+                expect(link).to_be_focused()
+                check_inside(link, width, 68, "Desktop navigation link")
+            page.keyboard.press("Tab")
+            expect(theme).to_be_focused()
+        check_inside(theme, width, 68, "Theme button")
+
+
+def check_header_menu(page, origin):
+    menu = page.get_by_role("button", name="Toggle navigation menu")
+    theme = page.get_by_role("button", name="Toggle color theme")
+    brand = page.get_by_role("link", name="FinSim", exact=True).first
+    desktop_nav = page.get_by_role("navigation", name="Primary navigation")
+    # Include 320 CSS px reflow and a separate enlarged-text scenario.
+    for width, height, text_size in (
+        (320, 400, 100),
+        (390, 480, 100),
+        (844, 390, 100),
+        (667, 375, 100),
+        (320, 400, 200),
+    ):
+        page.set_viewport_size({"width": width, "height": height})
+        page.goto(origin + "/quickstart/")
+        page.evaluate("(size) => document.documentElement.style.fontSize = size + '%'", text_size)
+        context = f"{width}x{height} at {text_size}% text"
+        check_width(page)
+        expect(desktop_nav).to_be_hidden()
+        for control, name in ((brand, "Brand"), (theme, "Theme button"), (menu, "Menu button")):
+            expect(control).to_be_visible()
+            check_inside(control, width, 68, f"{name} at {context}")
+        theme.focus()
+        page.keyboard.press("Tab")
+        expect(menu).to_be_focused()
+        page.keyboard.press("Enter")
+        expect(menu).to_have_attribute("aria-expanded", "true")
+        panel = page.locator("header").first.locator("xpath=following-sibling::div[1]")
+        expect(panel).to_be_visible()
+        scroll = panel.evaluate(
+            "el => ({overflowY: getComputedStyle(el).overflowY, "
+            "scrollable: el.scrollHeight > el.clientHeight})"
+        )
+        if scroll["overflowY"] not in ("auto", "scroll") or not scroll["scrollable"]:
+            raise AssertionError(f"Mobile menu must scroll internally at {context}: {scroll}")
+        panel_box = panel.bounding_box()
+        if not panel_box or panel_box["y"] + panel_box["height"] > height + 1:
+            raise AssertionError(f"Mobile menu extends past viewport at {context}: {panel_box}")
+        mobile_nav = panel.get_by_role("navigation", name="Mobile navigation")
+        expect(mobile_nav).to_be_visible()
+        links = mobile_nav.get_by_role("link").all()
+        if not links:
+            raise AssertionError("Mobile navigation has no links")
+        expect(menu).to_be_focused()
+        for link in links:
+            page.keyboard.press("Tab")
+            expect(link).to_be_focused()
+            check_inside(link, width, height, f"Focused mobile navigation link at {context}", top=68)
+        check_width(page)
+
+
 def run(origin):
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
@@ -92,7 +242,10 @@ def run(origin):
             try:
                 check_recorder(page, origin, theme)
                 check_demo(page, origin)
-                print(f"Passed {theme} recorder, clipboard and Demo navigation checks")
+                check_roadmap(page, origin)
+                check_header_breakpoints(page, origin)
+                check_header_menu(page, origin)
+                print(f"Passed {theme} recorder, clipboard, Demo navigation and header checks")
             except Exception:
                 page.screenshot(path="docs-failure.png", full_page=True)
                 raise

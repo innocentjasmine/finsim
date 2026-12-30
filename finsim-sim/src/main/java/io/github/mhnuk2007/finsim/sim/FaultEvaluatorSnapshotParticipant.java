@@ -6,13 +6,13 @@ import java.util.Objects;
 
 /**
  * {@link SnapshotParticipant} for {@link FaultEvaluator}'s per-fault-ID deterministic PRNG state
- * ({@code Map<faultId, { seed, drawIndex }>}) (ADR 0005 D2/D5).
+ * (versioned exact cursors) (ADR 0005 D2/D5).
  */
 public final class FaultEvaluatorSnapshotParticipant
     implements SnapshotParticipant<FaultEvaluator.SnapshotState> {
 
   public static final String PARTICIPANT_ID = "fault-evaluator";
-  public static final int STATE_VERSION = 1;
+  public static final int STATE_VERSION = DeterministicRandom.STATE_VERSION;
 
   private record PreparedFaultPrngs(Map<String, DeterministicRandom> instances)
       implements Prepared {}

@@ -8,6 +8,7 @@ import {
   type NodeProps,
   Position,
   ReactFlow,
+  useNodesState,
   useReactFlow,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
@@ -20,6 +21,7 @@ import {
   type StatusPillInfo,
 } from "@/features/workbench/topologyPresentation";
 import { cn, formatMoney } from "@/lib/utils";
+import { useReducedMotion } from "@/lib/useReducedMotion";
 
 interface BankNodeData {
   institution: Institution;
@@ -51,7 +53,7 @@ function BankNode({ data }: NodeProps<Node<BankNodeData>>) {
   return (
     <div
       className={cn(
-        "relative w-[215px] rounded-xl border bg-white p-3 text-slate-900 shadow-sm transition dark:bg-slate-900 dark:text-slate-100",
+        "relative w-[215px] rounded-xl border bg-white p-3 text-slate-900 shadow-sm transition motion-reduce:transition-none dark:bg-slate-900 dark:text-slate-100",
         hasFault
           ? "border-rose-500 shadow-rose-500/10 ring-1 ring-rose-500"
           : isSource || isDest
@@ -118,7 +120,7 @@ function BankNode({ data }: NodeProps<Node<BankNodeData>>) {
       <button
         type="button"
         onClick={() => onQuickToggleTimeout(institution.id)}
-        className="mt-2 block w-full rounded border border-dashed border-slate-200 py-1 text-center font-mono text-[10px] text-slate-500 transition hover:border-slate-400 hover:text-slate-700 dark:border-slate-800 dark:text-slate-400 dark:hover:border-slate-600 dark:hover:text-slate-200"
+        className="mt-2 block w-full rounded border border-dashed border-slate-200 py-1 text-center font-mono text-[10px] text-slate-500 transition motion-reduce:transition-none hover:border-slate-400 hover:text-slate-700 dark:border-slate-800 dark:text-slate-400 dark:hover:border-slate-600 dark:hover:text-slate-200"
         title={
           faults.some((fault) => fault.type === "TIMEOUT")
             ? "Click to clear TIMEOUT fault"
@@ -179,6 +181,7 @@ export function TopologyCanvas({
   balances,
   currency = "USD",
 }: TopologyCanvasProps) {
+  const reducedMotion = useReducedMotion();
   const [isDark, setIsDark] = useState(() =>
     typeof document !== "undefined"
       ? document.documentElement.classList.contains("dark")
@@ -198,7 +201,7 @@ export function TopologyCanvas({
     return () => observer.disconnect();
   }, []);
 
-  const { nodes, edges } = useMemo(() => {
+  const { nodes: computedNodes, edges } = useMemo(() => {
     const faultsByTarget = new Map<string, FaultRuleDto[]>();
     for (const f of faults) {
       const list = faultsByTarget.get(f.target) ?? [];
@@ -263,13 +266,20 @@ export function TopologyCanvas({
         },
       });
 
+      // Direction follows the payment legs, not array position: the debit leg runs
+      // participant -> switch, the credit leg runs switch -> participant. Neutral
+      // membership edges keep the participant -> switch direction.
+      const participantSide = isLeft ? "right" : "left";
+      const hubSide = isLeft ? "left" : "right";
+      const creditLeg = !isSource && isDest && !debitFailed;
+
       builtEdges.push({
         id: `e-${inst.id}-hub`,
-        source: isLeft ? inst.id : "finsim-hub",
-        sourceHandle: isLeft ? "right-src" : "hub-right-src",
-        target: isLeft ? "finsim-hub" : inst.id,
-        targetHandle: isLeft ? "hub-left-tgt" : "left-tgt",
-        animated: Boolean((isSource || (isDest && !debitFailed)) && !isSettled),
+        source: creditLeg ? "finsim-hub" : inst.id,
+        sourceHandle: creditLeg ? `hub-${hubSide}-src` : `${participantSide}-src`,
+        target: creditLeg ? inst.id : "finsim-hub",
+        targetHandle: creditLeg ? `${participantSide}-tgt` : `hub-${hubSide}-tgt`,
+        animated: !reducedMotion && Boolean((isSource || (isDest && !debitFailed)) && !isSettled),
         label: edgeLabel,
         labelStyle: {
           fill: isDark ? "#ff8559" : "#c6410d",
@@ -294,7 +304,20 @@ export function TopologyCanvas({
     });
 
     return { nodes: builtNodes, edges: builtEdges };
-  }, [participants, faults, activeTransfer, onQuickToggleTimeout, balances, currency, isDark]);
+  }, [participants, faults, activeTransfer, onQuickToggleTimeout, balances, currency, isDark, reducedMotion]);
+
+  // Keep React Flow's measured dimensions & handle bounds across data updates so static nodes
+  // like finsim-hub are never reset back to visibility:hidden and drop their edges (#463).
+  const [nodes, setNodes, onNodesChange] = useNodesState(computedNodes);
+  useEffect(() => {
+    setNodes((prev) => {
+      const prevById = new Map(prev.map((node) => [node.id, node]));
+      return computedNodes.map((next) => {
+        const existing = prevById.get(next.id);
+        return existing?.measured ? { ...next, measured: existing.measured } : next;
+      });
+    });
+  }, [computedNodes, setNodes]);
 
   const layoutKey = `${participants.map((p) => p.id).join(",")}:${Boolean(balances)}`;
   const hasManyNodes = participants.length > 2;
@@ -309,6 +332,7 @@ export function TopologyCanvas({
       <ReactFlow
         nodes={nodes}
         edges={edges}
+        onNodesChange={onNodesChange}
         nodeTypes={nodeTypes}
         colorMode={isDark ? "dark" : "light"}
         fitView
@@ -319,7 +343,7 @@ export function TopologyCanvas({
         panOnDrag={hasManyNodes}
         zoomOnScroll={hasManyNodes}
       >
-        <AutoFitView layoutKey={layoutKey} />
+        <AutoFitView layoutKey={layoutKey} reducedMotion={reducedMotion} />
         <Background color={isDark ? "#334155" : "#cbd5e1"} gap={18} size={1} />
         <Controls showInteractive={false} />
       </ReactFlow>
@@ -327,15 +351,19 @@ export function TopologyCanvas({
   );
 }
 
-function AutoFitView({ layoutKey }: { layoutKey: string }) {
+function AutoFitView({ layoutKey, reducedMotion }: { layoutKey: string; reducedMotion: boolean }) {
   const { fitView } = useReactFlow();
 
   useEffect(() => {
+    if (reducedMotion) {
+      void fitView({ padding: 0.18, duration: 0 });
+      return;
+    }
     const id = window.requestAnimationFrame(() => {
       fitView({ padding: 0.18, duration: 150 });
     });
     return () => window.cancelAnimationFrame(id);
-  }, [fitView, layoutKey]);
+  }, [fitView, layoutKey, reducedMotion]);
 
   return null;
 }

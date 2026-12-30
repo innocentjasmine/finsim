@@ -458,8 +458,8 @@ export function FlightRecorderWalkthrough() {
   const current = RECORDER_STEPS[stepIdx];
 
   return (
-    <section className="py-24 bg-[var(--bg)] border-b border-[var(--border)]">
-      <div className="w-full max-w-[1200px] mx-auto px-6">
+    <section className="min-w-0 max-w-full py-24 bg-[var(--bg)] border-b border-[var(--border)]">
+      <div className="w-full min-w-0 max-w-[1200px] mx-auto px-6">
         <h2 className="type-heading max-w-[24ch]">
           One transaction. Multiple services. Unexpected outcomes.
         </h2>
@@ -483,7 +483,7 @@ export function FlightRecorderWalkthrough() {
           </button>
         </div>
 
-        <div className="mt-6 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] border-y border-[var(--border-strong)]">
+        <div className="mt-6 grid min-w-0 max-w-full grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] border-y border-[var(--border-strong)]">
           <div
             role="tablist"
             aria-label="ADR 0001 steps"
@@ -519,7 +519,7 @@ export function FlightRecorderWalkthrough() {
             {stepIdx < 2 ? (
               <CopyCode key={current.label} code={current.code} />
             ) : (
-              <pre className="overflow-x-auto rounded-md border border-[var(--border)] p-4 text-sm">{current.code}</pre>
+              <pre className="min-w-0 max-w-full overflow-x-auto rounded-md border border-[var(--border)] p-4 text-sm">{current.code}</pre>
             )}
             <div className="flex flex-wrap items-center justify-between gap-4">
               <p className="pl-4 border-l-2 border-[var(--accent)] text-base font-semibold text-[var(--ink)]">
@@ -528,7 +528,7 @@ export function FlightRecorderWalkthrough() {
               </p>
               <Link
                 href="/docs/unknown-reconciliation"
-                className="text-sm font-semibold text-[var(--accent)] hover:underline whitespace-nowrap"
+                className="text-sm font-semibold text-[var(--accent)] hover:underline"
               >
                 Explore UNKNOWN Reconciliation
               </Link>
@@ -692,7 +692,7 @@ export function CockpitShowcase() {
           </div>
         </div>
 
-        <div className="mt-6 overflow-x-auto">
+        <div className="mt-6 min-w-0 max-w-full overflow-x-auto">
           {view === "trace" ? (
             <table className="w-full border-collapse text-sm tabular-nums">
               <thead>

@@ -14,6 +14,7 @@ import io.github.mhnuk2007.finsim.faults.FaultService;
 import io.github.mhnuk2007.finsim.ledger.LedgerDtos.JournalEntryView;
 import io.github.mhnuk2007.finsim.ledger.LedgerDtos.PostJournalCommand;
 import io.github.mhnuk2007.finsim.ledger.LedgerDtos.PostingLine;
+import io.github.mhnuk2007.finsim.ledger.LedgerExceptions.InsufficientAvailableBalanceException;
 import io.github.mhnuk2007.finsim.ledger.LedgerService;
 import io.github.mhnuk2007.finsim.registry.Capability;
 import io.github.mhnuk2007.finsim.registry.Institution;
@@ -222,6 +223,27 @@ public class TransferOrchestrator {
           ex.getMessage());
     }
 
+    // 1b. Protect active authorization holds on customer accounts before external debit dispatch.
+    if (ledgerService != null && !settlesAuthorizationHold) {
+      try {
+        ledgerService.assertHoldSafeForDebit(
+            SimulationRunContext.resolveRunId(runContext), from, money);
+      } catch (InsufficientAvailableBalanceException ex) {
+        return createAndReject(
+            transactionId,
+            networkId,
+            idempotencyKey,
+            from,
+            to,
+            money,
+            request.reference(),
+            false,
+            ReasonCode.AM04.code(),
+            Emitter.FINSIM,
+            ex.getMessage());
+      }
+    }
+
     // 2. Initialize Transfer aggregate in CREATED state, transition to ACCEPTED, then IN_PROGRESS
     Instant now = clock.instant();
     Transfer transfer =
@@ -424,6 +446,32 @@ public class TransferOrchestrator {
   public Transfer resolve(Transfer transfer) {
     if (transfer.getState() != TransferState.UNKNOWN) {
       return transfer;
+    }
+
+    // Issue #306: If a previous attempt already committed the single-step ':settle' journal
+    // entry before crashing prior to the final transfer save, complete in place without
+    // contacting participants or emitting duplicate ':debit' / ':credit' entries.
+    if (ledgerService != null) {
+      String settleKey = transfer.getId() + ":settle";
+      String runId = SimulationRunContext.resolveRunId(runContext);
+      boolean alreadySettledInLedger =
+          ledgerService.listEntriesForTransaction(runId, transfer.getId()).stream()
+              .anyMatch(e -> settleKey.equals(e.idempotencyKey()));
+      if (alreadySettledInLedger) {
+        Instant resolvedAt = clock.instant();
+        transfer.complete("resolve", resolvedAt);
+        if (traceRecorder != null) {
+          traceRecorder.recordStage(transfer.getId(), "stale_ledger_recovery", resolvedAt);
+          traceRecorder.recordStateChange(
+              transfer.getId(),
+              "stale_ledger_recovery",
+              TransferState.UNKNOWN,
+              TransferState.COMPLETED,
+              resolvedAt);
+        }
+        persistTransfer(transfer);
+        return transfer;
+      }
     }
 
     Institution fromInst;

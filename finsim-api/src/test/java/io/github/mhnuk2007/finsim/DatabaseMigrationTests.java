@@ -13,12 +13,47 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.jdbc.datasource.init.ScriptUtils;
 
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest
 class DatabaseMigrationTests {
 
   @Autowired private DataSource dataSource;
+
+  @Test
+  void faultOrderMigrationBackfillsTimeThenIdAndAppendsNewRules() throws Exception {
+    try (Connection connection = dataSource.getConnection();
+        var statement = connection.createStatement()) {
+      connection.setAutoCommit(false);
+      try {
+        statement.execute("CREATE SCHEMA fault_order_test");
+        statement.execute("SET LOCAL search_path TO fault_order_test");
+        statement.execute(
+            "CREATE TABLE fault_rules (id varchar(64) PRIMARY KEY, created_at timestamptz NOT NULL)");
+        statement.execute(
+            """
+            INSERT INTO fault_rules VALUES
+              ('c', '2026-01-02'), ('z', '2026-01-01'), ('b', '2026-01-02')
+            """);
+        ScriptUtils.executeSqlScript(
+            connection,
+            new ClassPathResource("db/migration/V17__fault_rule_registration_order.sql"));
+        statement.execute("INSERT INTO fault_rules (id, created_at) VALUES ('a', '2025-01-01')");
+        try (ResultSet rows =
+            statement.executeQuery("SELECT id FROM fault_rules ORDER BY registration_order, id")) {
+          List<String> ids = new ArrayList<>();
+          while (rows.next()) {
+            ids.add(rows.getString(1));
+          }
+          assertThat(ids).containsExactly("z", "b", "c", "a");
+        }
+      } finally {
+        connection.rollback();
+      }
+    }
+  }
 
   @Test
   void transferHistoryIndexesIncludeRunAndStableOrdering() throws Exception {
@@ -108,7 +143,7 @@ class DatabaseMigrationTests {
             .as("Table %s must contain common baseline columns", table)
             .contains("id", "created_at", "updated_at", "version");
         if ("fault_rules".equals(table)) {
-          assertThat(columns).contains("stage", "behavior");
+          assertThat(columns).contains("stage", "behavior", "registration_order");
         }
       }
 

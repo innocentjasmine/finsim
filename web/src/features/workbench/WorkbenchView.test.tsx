@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -184,5 +184,164 @@ describe("WorkbenchView workflows", () => {
         /^finsim transfer --network sandbox --from bank-a:ACC-1 --to bank-b:ACC-2 --amount 100\.00 --currency USD --reference DEMO-001 --idempotency-key tx-/,
       ),
     );
+  });
+
+  it("drops a pending Send Transfer UNKNOWN reply after switching networks", async () => {
+    const user = userEvent.setup();
+    let resolveSend!: (tx: TransferResponse) => void;
+    api.createTransfer.mockReturnValue(
+      new Promise<TransferResponse>((resolve) => {
+        resolveSend = resolve;
+      }),
+    );
+    const onTransferCreated = vi.fn();
+    let switchNetwork!: (id: string) => void;
+    function SwitchHarness() {
+      const [net, setNet] = useState("sandbox");
+      switchNetwork = setNet;
+      return (
+        <WorkbenchView
+          mode="live"
+          networkId={net}
+          activeTransfer={null}
+          onTransferCreated={onTransferCreated}
+        />
+      );
+    }
+    renderWithProviders(<SwitchHarness />);
+
+    await user.click(screen.getByRole("button", { name: "Send Transfer" }));
+    await waitFor(() => expect(api.createTransfer).toHaveBeenCalledOnce());
+
+    act(() => switchNetwork("other"));
+
+    await act(async () => {
+      resolveSend(unknown);
+    });
+
+    expect(onTransferCreated).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Resolve Transfer" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Test 409 Conflict" })).toBeDisabled();
+  });
+
+  it("drops a pending Resolve Transfer reply after switching networks", async () => {
+    const user = userEvent.setup();
+    let resolveCall!: (tx: TransferResponse) => void;
+    api.resolveTransfer.mockReturnValue(
+      new Promise<TransferResponse>((resolve) => {
+        resolveCall = resolve;
+      }),
+    );
+    const onTransferCreated = vi.fn();
+    let switchNetwork!: (id: string) => void;
+    function SwitchHarness() {
+      const [net, setNet] = useState("sandbox");
+      const [active, setActive] = useState<TransferResponse | null>(unknown);
+      switchNetwork = (id) => {
+        setNet(id);
+        setActive(null);
+      };
+      return (
+        <WorkbenchView
+          mode="live"
+          networkId={net}
+          activeTransfer={active}
+          onTransferCreated={onTransferCreated}
+        />
+      );
+    }
+    renderWithProviders(<SwitchHarness />);
+
+    await user.click(screen.getByRole("button", { name: "Resolve Transfer" }));
+    await waitFor(() => expect(api.resolveTransfer).toHaveBeenCalledWith("tx-unknown"));
+
+    act(() => switchNetwork("other"));
+
+    await act(async () => {
+      resolveCall(completed);
+    });
+
+    expect(onTransferCreated).not.toHaveBeenCalled();
+  });
+
+  it("aborts the Timeout preset without sending or overwriting draft after a network switch", async () => {
+    const user = userEvent.setup();
+    let resolveFault!: (rule: { faultId: string }) => void;
+    api.addFault.mockReturnValue(
+      new Promise<{ faultId: string }>((resolve) => {
+        resolveFault = resolve;
+      }),
+    );
+    const onTransferCreated = vi.fn();
+    let switchNetwork!: (id: string) => void;
+    function SwitchHarness() {
+      const [net, setNet] = useState("sandbox");
+      switchNetwork = setNet;
+      return (
+        <WorkbenchView
+          mode="live"
+          networkId={net}
+          activeTransfer={null}
+          onTransferCreated={onTransferCreated}
+        />
+      );
+    }
+    renderWithProviders(<SwitchHarness />);
+
+    await user.click(screen.getByRole("button", { name: /Timeout → UNKNOWN/ }));
+    await waitFor(() => expect(api.addFault).toHaveBeenCalledOnce());
+
+    act(() => switchNetwork("other"));
+
+    const refInput = screen.getByLabelText("Reference");
+    await user.clear(refInput);
+    await user.type(refInput, "NEW-DRAFT");
+
+    await act(async () => {
+      resolveFault({ faultId: "fault-stale" });
+    });
+
+    expect(api.createTransfer).not.toHaveBeenCalled();
+    expect(refInput).toHaveValue("NEW-DRAFT");
+    expect(screen.getByRole("button", { name: "Test 409 Conflict" })).toBeDisabled();
+    expect(onTransferCreated).not.toHaveBeenCalled();
+  });
+
+  it("invalidates the originating fault cache when Timeout preset addFault resolves after a network switch", async () => {
+    const user = userEvent.setup();
+    let resolveFault!: (rule: { faultId: string }) => void;
+    api.addFault.mockReturnValue(
+      new Promise<{ faultId: string }>((resolve) => {
+        resolveFault = resolve;
+      }),
+    );
+    let switchNetwork!: (id: string) => void;
+    function SwitchHarness() {
+      const [net, setNet] = useState("sandbox");
+      switchNetwork = setNet;
+      return (
+        <WorkbenchView
+          mode="live"
+          networkId={net}
+          activeTransfer={null}
+          onTransferCreated={vi.fn()}
+        />
+      );
+    }
+    const { queryClient } = renderWithProviders(<SwitchHarness />);
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+
+    await user.click(screen.getByRole("button", { name: /Timeout → UNKNOWN/ }));
+    await waitFor(() => expect(api.addFault).toHaveBeenCalledOnce());
+
+    act(() => switchNetwork("other"));
+    invalidateSpy.mockClear();
+
+    await act(async () => {
+      resolveFault({ faultId: "fault-created" });
+    });
+
+    expect(api.createTransfer).not.toHaveBeenCalled();
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["faults", "live", ""] });
   });
 });

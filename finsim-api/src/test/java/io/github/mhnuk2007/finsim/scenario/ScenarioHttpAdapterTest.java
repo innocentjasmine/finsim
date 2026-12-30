@@ -108,7 +108,7 @@ class ScenarioHttpAdapterTest {
   }
 
   @Test
-  void handlesNonJson4xxErrorResponseCleanlyWithoutCrashing() throws Exception {
+  void nonJsonCreditErrorCannotAuthorizeReversal() throws Exception {
     StubBank bankA = new StubBank("bank-a", "ACC-1", new BigDecimal("500.00"));
     HttpServer badBankB = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
     badBankB.createContext(
@@ -157,9 +157,10 @@ class ScenarioHttpAdapterTest {
       StepOutcome outcome =
           adapter.executeTransfer(scenario.steps().get(0), "tx-nonjson-1", "idem-nonjson-1");
 
-      assertThat(outcome.state()).isEqualTo("REJECTED");
-      assertThat(outcome.reasonCode()).isEqualTo("REJECTED");
-      assertThat(adapter.balances().get("bank-a:ACC-1")).isEqualByComparingTo("500.00");
+      assertThat(outcome.state()).isEqualTo("UNKNOWN");
+      assertThat(outcome.pendingAction()).isEqualTo("RETRY_CREDIT");
+      assertThat(adapter.balances().get("bank-a:ACC-1")).isEqualByComparingTo("450.00");
+      assertThat(bankA.balance("ACC-1")).isEqualByComparingTo("450.00");
     } finally {
       bankA.close();
       badBankB.stop(0);

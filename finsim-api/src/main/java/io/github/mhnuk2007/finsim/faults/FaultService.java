@@ -11,10 +11,13 @@ import io.github.mhnuk2007.finsim.sim.SimulationCoordinator;
 import io.github.mhnuk2007.finsim.sim.SimulationCoordinator.WorkPermit;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Stream;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.OptimisticLockingFailureException;
@@ -28,6 +31,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class FaultService {
 
   private static final int MAX_EVALUATION_ATTEMPTS = 16;
+  private static final Comparator<FaultRuleEntity> PRECEDENCE =
+      Comparator.comparingLong(FaultRuleEntity::getRegistrationOrder)
+          .thenComparing(FaultRuleEntity::getId);
 
   private final FaultRuleRepository repository;
   private final FaultEvaluator evaluator;
@@ -112,10 +118,16 @@ public class FaultService {
                     request.seed(),
                     normalizedStage,
                     behavior,
-                    now);
+                    now,
+                    repository.nextRegistrationOrder());
 
             FaultRuleEntity saved = repository.save(entity);
             evaluator.resetPrng(saved.getId());
+            if (saved.getSeed() == null
+                && saved.getProbability() > 0
+                && saved.getProbability() < 1) {
+              evaluator.initializeUnseededPrng(saved.getId());
+            }
             return toDto(saved);
           });
     }
@@ -123,10 +135,7 @@ public class FaultService {
 
   @Transactional(readOnly = true)
   public List<FaultRuleDto> listActive() {
-    return repository.findAll().stream()
-        .filter(FaultRuleEntity::isActive)
-        .map(this::toDto)
-        .toList();
+    return orderedActive(repository.findInRegistrationOrder()).map(this::toDto).toList();
   }
 
   public boolean delete(String faultId) {
@@ -181,10 +190,7 @@ public class FaultService {
   /** Captures all currently active fault rules for simulation snapshot persistence. */
   @Transactional(readOnly = true)
   public List<FaultRuleDto> snapshotActiveRules() {
-    return repository.findAll().stream()
-        .filter(FaultRuleEntity::isActive)
-        .map(this::toDto)
-        .toList();
+    return listActive();
   }
 
   /**
@@ -198,24 +204,27 @@ public class FaultService {
       return;
     }
     Instant now = Instant.now(clock);
-    List<FaultRuleEntity> entities =
-        rules.stream()
-            .map(
-                dto ->
-                    new FaultRuleEntity(
-                        dto.faultId(),
-                        dto.target().trim(),
-                        dto.type(),
-                        dto.type() == FaultType.DELAY ? dto.delayMs() : null,
-                        dto.probability() != null ? dto.probability() : 1.0,
-                        dto.times(),
-                        dto.seed(),
-                        dto.stage() != null && !dto.stage().isBlank()
-                            ? dto.stage().trim().toUpperCase(Locale.ROOT)
-                            : null,
-                        dto.behavior() != null ? dto.behavior() : FaultBehavior.BEFORE_PROCESSING,
-                        now))
-            .toList();
+    // The array index is the durable relative order (including older snapshots).
+    // Rebuild it explicitly so even batched inserts cannot change precedence.
+    List<FaultRuleEntity> entities = new ArrayList<>(rules.size());
+    for (FaultRuleDto dto : rules) {
+      long position = (long) entities.size() - rules.size();
+      entities.add(
+          new FaultRuleEntity(
+              dto.faultId(),
+              dto.target().trim(),
+              dto.type(),
+              dto.type() == FaultType.DELAY ? dto.delayMs() : null,
+              dto.probability() != null ? dto.probability() : 1.0,
+              dto.times(),
+              dto.seed(),
+              dto.stage() != null && !dto.stage().isBlank()
+                  ? dto.stage().trim().toUpperCase(Locale.ROOT)
+                  : null,
+              dto.behavior() != null ? dto.behavior() : FaultBehavior.BEFORE_PROCESSING,
+              now,
+              position));
+    }
     repository.saveAll(entities);
   }
 
@@ -244,10 +253,13 @@ public class FaultService {
     return FaultDecision.none();
   }
 
+  private static Stream<FaultRuleEntity> orderedActive(List<FaultRuleEntity> rules) {
+    return rules.stream().filter(FaultRuleEntity::isActive).sorted(PRECEDENCE);
+  }
+
   private Optional<FaultDecision> evaluateOnce(String target, String stage) {
     List<FaultRuleEntity> entities = repository.findByTargetInstitutionIgnoreCase(target);
-    List<FaultRule> activeRules =
-        entities.stream().filter(FaultRuleEntity::isActive).map(FaultRuleEntity::toDomain).toList();
+    List<FaultRule> activeRules = orderedActive(entities).map(FaultRuleEntity::toDomain).toList();
 
     if (activeRules.isEmpty()) {
       return Optional.of(FaultDecision.none());

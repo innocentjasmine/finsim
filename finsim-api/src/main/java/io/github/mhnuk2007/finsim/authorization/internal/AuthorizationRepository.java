@@ -11,6 +11,7 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
@@ -247,12 +248,52 @@ public class AuthorizationRepository {
         id);
   }
 
-  public void outcome(Capture capture, String outcome) {
+  // Only a successor simulation boot can reclaim abandoned attempts (ADR 0005).
+  // A delayed worker must never lose ownership just because a timeout elapsed.
+  public boolean claim(Capture attempt, UUID owner, String bootId) {
+    return jdbc.update(
+            """
+            UPDATE authorization_captures SET settlement_owner = ?, settlement_boot = ?
+            WHERE simulation_run_id = ? AND transfer_id = ? AND outcome = ?
+              AND (settlement_owner IS NULL OR settlement_boot <> ?)
+              AND EXISTS (SELECT 1 FROM simulation_state WHERE id = 1 AND boot_id = ?)
+            """,
+            owner,
+            bootId,
+            attempt.runId(),
+            attempt.transferId(),
+            attempt.outcome(),
+            bootId,
+            bootId)
+        == 1;
+  }
+
+  public boolean finish(Capture attempt, UUID owner, String outcome) {
+    return jdbc.update(
+            """
+            UPDATE authorization_captures
+            SET outcome = ?, settlement_owner = NULL, settlement_boot = NULL
+            WHERE simulation_run_id = ? AND transfer_id = ?
+              AND outcome = ? AND settlement_owner = ?
+              AND settlement_boot = (SELECT boot_id FROM simulation_state WHERE id = 1)
+            """,
+            outcome,
+            attempt.runId(),
+            attempt.transferId(),
+            attempt.outcome(),
+            owner)
+        == 1;
+  }
+
+  public void release(Capture attempt, UUID owner) {
     jdbc.update(
-        "UPDATE authorization_captures SET outcome = ? WHERE simulation_run_id = ? AND transfer_id = ?",
-        outcome,
-        capture.runId(),
-        capture.transferId());
+        """
+        UPDATE authorization_captures SET settlement_owner = NULL, settlement_boot = NULL
+        WHERE simulation_run_id = ? AND transfer_id = ? AND settlement_owner = ?
+        """,
+        attempt.runId(),
+        attempt.transferId(),
+        owner);
   }
 
   private static Authorization authorization(ResultSet rs) throws SQLException {

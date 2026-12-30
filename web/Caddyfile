@@ -6,13 +6,21 @@
         respond "UP" 200
     }
 
-    @immutableAssets path /assets/*
+    @immutableAssets {
+        path /assets/*
+        file {path}
+    }
     header @immutableAssets Cache-Control "public, max-age=31536000, immutable"
 
     @noCacheHtml {
         not path /assets/* /favicon.svg
     }
     header @noCacheHtml Cache-Control "public, max-age=0, must-revalidate"
+
+    handle /assets/* {
+        try_files {path} =404
+        file_server
+    }
 
     handle {
         try_files {path} /index.html

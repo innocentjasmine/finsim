@@ -1,0 +1,100 @@
+name: Volunteer maintainer application
+description: Apply for a volunteer maintainer role (see docs/maintainer-program.md)
+title: "Volunteer maintainer application — <area> — @<username>"
+labels: ["maintainer-application"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for your interest in helping steward FinSim!
+        Please review [MAINTAINERS.md](https://github.com/mhnuk2007/finsim/blob/main/MAINTAINERS.md#volunteer-openings), [docs/maintainer-program.md](https://github.com/mhnuk2007/finsim/blob/main/docs/maintainer-program.md), and [GOVERNANCE.md](https://github.com/mhnuk2007/finsim/blob/main/GOVERNANCE.md) before submitting.
+        Share public work links only — keep personal contact details and private reports out of this issue.
+
+  - type: input
+    id: github_username
+    attributes:
+      label: GitHub username
+      placeholder: "@your-handle"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Preferred maintainer area
+      options:
+        - Java and Spring Boot
+        - React and TypeScript
+        - API and integration
+        - Testing and quality
+        - Documentation and developer experience
+    validations:
+      required: true
+
+  - type: textarea
+    id: finsim_prs
+    attributes:
+      label: Five meaningful merged FinSim PRs
+      description: Link 5 merged FinSim PRs (features, fixes, tests, CI, accessibility, ADRs, or substantial docs).
+      placeholder: |
+        1. #...
+        2. #...
+        3. #...
+        4. #...
+        5. #...
+    validations:
+      required: true
+
+  - type: textarea
+    id: reviews
+    attributes:
+      label: Three substantive technical reviews
+      description: Link 3 reviews where you identified a risk, improved a test, or clarified a design decision.
+      placeholder: |
+        1. https://github.com/mhnuk2007/finsim/pull/...#...
+        2. https://github.com/mhnuk2007/finsim/pull/...#...
+        3. https://github.com/mhnuk2007/finsim/pull/...#...
+    validations:
+      required: true
+
+  - type: textarea
+    id: external_experience
+    attributes:
+      label: Optional external open-source or professional review experience
+      description: Optional. Share external PRs grouped by project, or a short example of private/professional review work without confidential details.
+    validations:
+      required: false
+
+  - type: textarea
+    id: trade_off
+    attributes:
+      label: One technical decision, its trade-off, and how you tested it
+    validations:
+      required: true
+
+  - type: input
+    id: availability
+    attributes:
+      label: Weekly availability and expected commitment
+      placeholder: "e.g., 3–5 hours/week for at least 3 months (UTC+0 evenings)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: first_60_days
+    attributes:
+      label: One improvement you would lead in your first 60 days
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: confirmations
+    attributes:
+      label: Confirmations
+      options:
+        - label: I understand this role is remote, voluntary, and unpaid, beginning with a 60-day sponsor-guided associate maintainer trial (no independent merge rights during the trial).
+          required: true
+        - label: I agree to follow FinSim's GOVERNANCE.md, CONTRIBUTING.md, and CODE_OF_CONDUCT.md.
+          required: true
+        - label: I have shared public work links only and excluded personal contact details and confidential information.
+          required: true

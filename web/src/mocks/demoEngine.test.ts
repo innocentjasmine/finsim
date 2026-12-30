@@ -1037,3 +1037,175 @@ describe("Issue #301: ADR 0001 shared four-case recovery fixture and resolution 
     expect(revPosts).toHaveLength(2);
   });
 });
+
+describe("Issue #340: DUPLICATE_DELIVERY tracing for rejected legs and compensating reversals", () => {
+  beforeEach(() => {
+    resetDemoEngine();
+  });
+
+  const matrix: Array<{
+    name: string;
+    target: string;
+    faultStage: "DEBIT" | "CREDIT" | "REVERSAL";
+    traceStage: "DEBIT_LEG" | "CREDIT_LEG" | "REVERSAL";
+    amount: string;
+    destination: string;
+    expectedState: "COMPLETED" | "REJECTED";
+    expectedReasonCode: string | null;
+    expectedStatus: "COMPLETED" | "REJECTED";
+    expectedSourceBalance: string;
+    expectedDestBalance: string;
+    expectedOtherCounts: Record<string, number>;
+  }> = [
+    {
+      name: "rejected debit (AM04)",
+      target: "bank-a",
+      faultStage: "DEBIT",
+      traceStage: "DEBIT_LEG",
+      amount: "1001.00",
+      destination: "ACC-2",
+      expectedState: "REJECTED",
+      expectedReasonCode: "AM04",
+      expectedStatus: "REJECTED",
+      expectedSourceBalance: "1000.00",
+      expectedDestBalance: "500.00",
+      expectedOtherCounts: { CREDIT_LEG: 0, REVERSAL: 0 },
+    },
+    {
+      name: "rejected credit (AC04)",
+      target: "bank-b",
+      faultStage: "CREDIT",
+      traceStage: "CREDIT_LEG",
+      amount: "100.00",
+      destination: "ACC-CLOSED",
+      expectedState: "REJECTED",
+      expectedReasonCode: "AC04",
+      expectedStatus: "REJECTED",
+      expectedSourceBalance: "1000.00",
+      expectedDestBalance: "0.00",
+      expectedOtherCounts: { DEBIT_LEG: 1, REVERSAL: 1 },
+    },
+    {
+      name: "compensating reversal after rejected credit (AC04)",
+      target: "bank-a",
+      faultStage: "REVERSAL",
+      traceStage: "REVERSAL",
+      amount: "100.00",
+      destination: "ACC-CLOSED",
+      expectedState: "REJECTED",
+      expectedReasonCode: "AC04",
+      expectedStatus: "COMPLETED",
+      expectedSourceBalance: "1000.00",
+      expectedDestBalance: "0.00",
+      expectedOtherCounts: { DEBIT_LEG: 1, CREDIT_LEG: 1 },
+    },
+    {
+      name: "completed debit",
+      target: "bank-a",
+      faultStage: "DEBIT",
+      traceStage: "DEBIT_LEG",
+      amount: "100.00",
+      destination: "ACC-2",
+      expectedState: "COMPLETED",
+      expectedReasonCode: null,
+      expectedStatus: "COMPLETED",
+      expectedSourceBalance: "900.00",
+      expectedDestBalance: "600.00",
+      expectedOtherCounts: { CREDIT_LEG: 1, REVERSAL: 0 },
+    },
+    {
+      name: "completed credit",
+      target: "bank-b",
+      faultStage: "CREDIT",
+      traceStage: "CREDIT_LEG",
+      amount: "100.00",
+      destination: "ACC-2",
+      expectedState: "COMPLETED",
+      expectedReasonCode: null,
+      expectedStatus: "COMPLETED",
+      expectedSourceBalance: "900.00",
+      expectedDestBalance: "600.00",
+      expectedOtherCounts: { DEBIT_LEG: 1, REVERSAL: 0 },
+    },
+  ];
+
+  it.each(matrix)(
+    "records FAULT_INJECTED followed by two identical outbound calls for $name without double effects",
+    (row) => {
+      demoEngine.addFault({
+        target: row.target,
+        stage: row.faultStage,
+        type: "DUPLICATE_DELIVERY",
+        probability: 1,
+        times: 1,
+      });
+
+      const key = `dup-340-${row.faultStage}-${row.expectedState}-${row.destination}`;
+      const req = {
+        from: { institutionId: "bank-a", accountReference: "ACC-1" },
+        to: { institutionId: "bank-b", accountReference: row.destination },
+        money: { amount: row.amount, currency: "USD" },
+        reference: `DUP-${row.faultStage}`,
+      };
+      const tx = demoEngine.createTransfer("sandbox", key, req);
+
+      expect(tx.state).toBe(row.expectedState);
+      expect(tx.reasonCode).toBe(row.expectedReasonCode);
+      expect(demoEngine.listFaults()).toHaveLength(0);
+      expect(getDemoAccounts()["bank-a:ACC-1"].balance).toBe(row.expectedSourceBalance);
+      expect(getDemoAccounts()[`bank-b:${row.destination}`].balance).toBe(row.expectedDestBalance);
+
+      const { events } = demoEngine.getTrace(tx.transactionId);
+      const faultIdx = events.findIndex(
+        (e) => e.kind === "FAULT_INJECTED" && e.stage === row.traceStage && e.target === row.target,
+      );
+      expect(faultIdx).toBeGreaterThanOrEqual(0);
+      expect(events.filter((e) => e.kind === "FAULT_INJECTED")).toHaveLength(1);
+
+      const dupCalls = events
+        .map((e, idx) => ({ e, idx }))
+        .filter(
+          ({ e }) =>
+            e.kind === "OUTBOUND_CALL" && e.stage === row.traceStage && e.target === row.target,
+        );
+      expect(dupCalls).toHaveLength(2);
+      expect(dupCalls[0].idx).toBeGreaterThan(faultIdx);
+      expect(dupCalls[1].idx).toBeGreaterThan(dupCalls[0].idx);
+      expect(dupCalls[1].e.request).toEqual(dupCalls[0].e.request);
+      expect(Date.parse(dupCalls[1].e.at)).toBeGreaterThan(Date.parse(dupCalls[0].e.at));
+      expect(Date.parse(dupCalls[1].e.virtualAt!)).toBeGreaterThan(
+        Date.parse(dupCalls[0].e.virtualAt!),
+      );
+      expect(dupCalls[0].e.response).toMatchObject({
+        status: row.expectedStatus,
+        idempotentReplay: false,
+      });
+      expect(dupCalls[1].e.response).toMatchObject({
+        status: row.expectedStatus,
+        idempotentReplay: true,
+      });
+      if (row.expectedStatus === "REJECTED") {
+        expect(dupCalls[0].e.response).toMatchObject({ reasonCode: row.expectedReasonCode });
+        expect(dupCalls[1].e.response).toMatchObject({ reasonCode: row.expectedReasonCode });
+      }
+      if (row.traceStage === "REVERSAL") {
+        expect(dupCalls[0].e.request).toMatchObject({ reversalOf: tx.transactionId });
+        expect(dupCalls[1].e.request).toMatchObject({ reversalOf: tx.transactionId });
+      }
+
+      for (const [otherStage, expectedCount] of Object.entries(row.expectedOtherCounts)) {
+        const count = events.filter(
+          (e) => e.kind === "OUTBOUND_CALL" && e.stage === otherStage,
+        ).length;
+        expect(count).toBe(expectedCount);
+      }
+
+      // Replaying the original transfer key and payload adds no calls or balance changes
+      const replay = demoEngine.createTransfer("sandbox", key, req);
+      expect(replay.transactionId).toBe(tx.transactionId);
+      expect(demoEngine.getTrace(tx.transactionId).events).toHaveLength(events.length);
+      expect(getDemoAccounts()["bank-a:ACC-1"].balance).toBe(row.expectedSourceBalance);
+      expect(getDemoAccounts()[`bank-b:${row.destination}`].balance).toBe(row.expectedDestBalance);
+    },
+  );
+});

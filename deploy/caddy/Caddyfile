@@ -30,6 +30,11 @@
     }
 
     # FinSim Simulation Cockpit (Vite SPA mounted at /cockpit/)
+    @cockpitBareQuery {
+        path /cockpit
+        expression `{http.request.uri.query} != ""`
+    }
+    redir @cockpitBareQuery /cockpit/?{query} 308
     redir /cockpit /cockpit/ 308
     @cockpitQuery {
         path /cockpit/*
