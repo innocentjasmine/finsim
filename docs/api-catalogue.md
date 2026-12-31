@@ -210,5 +210,5 @@ All M3 and Horizon routes are **`[Planned]`** and require an ADR before implemen
 | Simulation snapshots & reset | Plural `/api/v1/simulations/{snapshots,snapshots/{snapshotId}/restore,reset,status}` guarded by `SimulationControlGuard` | Singular `/api/v1/simulation/*` or `?snapshotId=` query restore |
 | Ledger HTTP reads | `/api/v1/ledger/balances`, `/api/v1/ledger/accounts/{institutionId}/{accountReference}/entries`, `/api/v1/ledger/transactions/{transactionId}` | Duplicate `/api/v1/accounts/...` paths or single-field account IDs |
 | Monetary precision | String decimal, `BigDecimal`, SQL `NUMERIC(22, 8)` | `float`, `double`, or reduced SQL scale |
-| Flyway migrations | Sequential after `V17__fault_rule_registration_order.sql` (`V18+`) | Colliding version numbers across PRs |
+| Flyway migrations | Sequential after `V18__add_account_inquiry_capability.sql` (`V19+`) | Colliding version numbers across PRs |
 | Hosted `prod` safety | `finsim.simulation.control-enabled=false`, `finsim.platform.admin-enabled=false`, `finsim.platform.fault-injection-enabled=false`, `finsim.registry.allow-private-addresses=false` | Unprotected admin, fault, or clock/snapshot mutations in `prod` |

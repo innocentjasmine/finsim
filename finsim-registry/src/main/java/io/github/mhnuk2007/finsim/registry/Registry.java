@@ -218,10 +218,6 @@ public class Registry {
     if (c.capabilities() == null || c.capabilities().isEmpty()) {
       throw new InvalidInstitution("At least one capability must be declared.");
     }
-    if (c.capabilities().contains(Capability.ACCOUNT_INQUIRY)) {
-      throw new InvalidInstitution(
-          "ACCOUNT_INQUIRY is not yet enabled for registration until the Phase 2 registry migration lands.");
-    }
     BaseUrlValidator.validate(
         c.baseUrl(), properties.allowPrivateAddresses(), properties.internalHosts());
   }
