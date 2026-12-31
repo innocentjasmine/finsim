@@ -62,7 +62,7 @@ All three errors use the existing `Error` schema with required `code` and `messa
 }
 ```
 
-Add `ACCOUNT_NOT_FOUND` and `INTERNAL_ERROR` to `ApiErrorCode` and the contract's `Error.code` examples together. Keep `AC01` as a payment rejection reason. Inquiry never returns a rejected payment leg.
+Add `ACCOUNT_NOT_FOUND` to `ApiErrorCode` and the contract's `Error.code` examples, reusing the existing `INTERNAL_ERROR` code. Keep `AC01` as a payment rejection reason. Inquiry never returns a rejected payment leg.
 
 ### Interpret the observation
 

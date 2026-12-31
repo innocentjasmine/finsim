@@ -184,6 +184,83 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
 
+  /finsim/v1/accounts/{accountReference}/balance:
+    get:
+      tags: [Participant contract]
+      operationId: getParticipantAccountBalance
+      summary: Read a single committed participant balance (optional, ACCOUNT_INQUIRY).
+      description: |
+        Optional, read-only, capability-gated participant operation defined in ADR 0009.
+        Call only when the institution advertises `ACCOUNT_INQUIRY` in
+        `GET /finsim/v1/institution/capabilities` (and, for registry-routed callers, in the
+        registry). Requires no `Idempotency-Key`, never mutates state, and must never be used
+        to resolve `UNKNOWN` transfer outcomes.
+
+        Returns the participant's current committed book balance before subtracting holds
+        (corresponding to `settledBalance` in ADR 0006), serialized with exactly eight
+        fractional digits (including `"0.00000000"`).
+      parameters:
+        - name: accountReference
+          in: path
+          required: true
+          description: Opaque, non-blank participant account identifier (at most 64 characters).
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 64
+          examples:
+            default:
+              value: ACC-1
+        - name: currency
+          in: query
+          required: false
+          description: |
+            Optional ISO 4217 uppercase currency filter (`^[A-Z]{3}$`). Must appear at most
+            once and is neither trimmed nor uppercased. Omit only when the account holds a
+            single currency; otherwise `400 INVALID_REQUEST` is returned.
+          schema:
+            type: string
+            pattern: "^[A-Z]{3}$"
+          examples:
+            usd:
+              value: USD
+      responses:
+        "200":
+          description: Committed participant book balance for the selected account and currency.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccountBalance" }
+              example:
+                accountReference: ACC-1
+                money:
+                  amount: "500.00000000"
+                  currency: USD
+                provenance: SYNTHETIC
+        "400":
+          description: Invalid `accountReference`, blank/repeated/malformed `currency`, or omitted `currency` on a multi-currency account (`INVALID_REQUEST`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example:
+                code: INVALID_REQUEST
+                message: Specify a valid uppercase ISO currency code.
+        "404":
+          description: Unknown account, no balance, or no balance in the requested currency (`ACCOUNT_NOT_FOUND`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example:
+                code: ACCOUNT_NOT_FOUND
+                message: No USD balance exists for this account.
+        "500":
+          description: Unexpected participant failure, including an unexpectedly negative balance (`INTERNAL_ERROR`); never clamps negative balances to zero or returns a `money` field.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example:
+                code: INTERNAL_ERROR
+                message: The request failed unexpectedly; see the server log for the cause.
+
   /api/v1/networks/{networkId}/directory:
     get:
       tags: [Network API]
@@ -1472,8 +1549,32 @@ components:
 
     Capability:
       type: string
-      enum: [ACCOUNT_DEBIT, ACCOUNT_CREDIT, STATUS_QUERY, CASH_DISPENSE]
+      enum: [ACCOUNT_DEBIT, ACCOUNT_CREDIT, STATUS_QUERY, CASH_DISPENSE, ACCOUNT_INQUIRY]
       description: Operations an institution can declare. FinSim routes only to declared capabilities.
+
+    AccountBalance:
+      type: object
+      required: [accountReference, money, provenance]
+      description: |
+        Single committed participant book balance returned by optional `ACCOUNT_INQUIRY`
+        (`GET /finsim/v1/accounts/{accountReference}/balance`, ADR 0009). Reuses `Money` and
+        `Provenance` while constraining `money.amount` to exactly eight fractional digits.
+      properties:
+        accountReference:
+          type: string
+          minLength: 1
+          maxLength: 64
+          examples: [ACC-1]
+        money:
+          allOf:
+            - $ref: "#/components/schemas/Money"
+            - type: object
+              properties:
+                amount:
+                  type: string
+                  pattern: "^\\d+\\.\\d{8}$"
+                  examples: ["500.00000000", "0.00000000"]
+        provenance: { $ref: "#/components/schemas/Provenance" }
 
     AtmDispenseStatus:
       type: string
@@ -1721,7 +1822,7 @@ components:
             Machine-readable API error code for an HTTP 4xx/5xx response. A transfer that is
             rejected during orchestration is not an Error: it is returned as a Transfer with
             state REJECTED and a reasonCode.
-          examples: [INVALID_REQUEST, MISSING_IDEMPOTENCY_KEY, IDEMPOTENCY_CONFLICT, RECONCILIATION_REQUIRED, TRANSFER_NOT_RESOLVABLE, NOT_FOUND, NETWORK_NOT_FOUND, INVALID_INSTITUTION, INSTITUTION_NOT_FOUND, INSTITUTION_ALREADY_EXISTS, NETWORK_ALREADY_EXISTS, NOT_A_MEMBER, INSTITUTION_SUSPENDED, ADMIN_DISABLED, CAPABILITY_NOT_SUPPORTED, SIMULATION_CONTROL_DISABLED, SIMULATION_BUSY, SNAPSHOT_NOT_FOUND, SNAPSHOT_INCOMPATIBLE, SNAPSHOT_INTEGRITY_FAILED, SIMULATION_RESTORE_FAILED, INTERNAL_ERROR, AUTHORIZATION_ALREADY_TERMINAL, AUTHORIZATION_EXPIRED, OVER_CAPTURE_NOT_ALLOWED, INSUFFICIENT_AVAILABLE_BALANCE]
+          examples: [INVALID_REQUEST, MISSING_IDEMPOTENCY_KEY, IDEMPOTENCY_CONFLICT, RECONCILIATION_REQUIRED, TRANSFER_NOT_RESOLVABLE, NOT_FOUND, ACCOUNT_NOT_FOUND, NETWORK_NOT_FOUND, INVALID_INSTITUTION, INSTITUTION_NOT_FOUND, INSTITUTION_ALREADY_EXISTS, NETWORK_ALREADY_EXISTS, NOT_A_MEMBER, INSTITUTION_SUSPENDED, ADMIN_DISABLED, CAPABILITY_NOT_SUPPORTED, SIMULATION_CONTROL_DISABLED, SIMULATION_BUSY, SNAPSHOT_NOT_FOUND, SNAPSHOT_INCOMPATIBLE, SNAPSHOT_INTEGRITY_FAILED, SIMULATION_RESTORE_FAILED, INTERNAL_ERROR, AUTHORIZATION_ALREADY_TERMINAL, AUTHORIZATION_EXPIRED, OVER_CAPTURE_NOT_ALLOWED, INSUFFICIENT_AVAILABLE_BALANCE]
         message: { type: string }
         stage: { type: [string, "null"] }
         emittedBy: { type: [string, "null"], enum: [FINSIM, SOURCE, DESTINATION, null] }

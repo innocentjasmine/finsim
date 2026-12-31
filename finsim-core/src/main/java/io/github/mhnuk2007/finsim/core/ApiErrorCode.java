@@ -30,6 +30,9 @@ public enum ApiErrorCode {
   TRANSFER_NOT_RESOLVABLE(
       "TRANSFER_NOT_RESOLVABLE", "Only transfers in UNKNOWN state can be resolved"),
   NOT_FOUND("NOT_FOUND", "The requested resource was not found"),
+  ACCOUNT_NOT_FOUND(
+      "ACCOUNT_NOT_FOUND",
+      "The requested account or currency balance does not exist at the participant"),
   NETWORK_ALREADY_EXISTS(
       "NETWORK_ALREADY_EXISTS",
       "A network with this id already exists with a different definition"),
