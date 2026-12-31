@@ -271,7 +271,7 @@ Archives the superseded `RESTORE_PENDING` or `FAILED_RESTORE` row from `simulati
 
 ---
 
-### Registry Domain (`V2__registry.sql`, expanded in `V8__add_atm_withdrawals_and_registry_expansion.sql`)
+### Registry Domain (`V2__registry.sql`, expanded in `V8__add_atm_withdrawals_and_registry_expansion.sql` and `V18__add_account_inquiry_capability.sql`)
 
 #### `registry_institutions`
 Institutions registered on the FinSim platform.
@@ -294,7 +294,7 @@ Normalized table of participant capabilities declared by registered institutions
 | Column | Type | Constraints | Description |
 |---|---|---|---|
 | `institution_id` | `TEXT` | `NOT NULL REFERENCES registry_institutions(institution_id) ON DELETE CASCADE` | Associated institution |
-| `capability` | `TEXT` | `NOT NULL CHECK (capability IN ('ACCOUNT_DEBIT', 'ACCOUNT_CREDIT', 'STATUS_QUERY', 'CASH_DISPENSE'))` | Contract capability |
+| `capability` | `TEXT` | `NOT NULL CHECK (capability IN ('ACCOUNT_DEBIT', 'ACCOUNT_CREDIT', 'STATUS_QUERY', 'CASH_DISPENSE', 'ACCOUNT_INQUIRY'))` | Contract capability |
 
 *Primary Key*: `(institution_id, capability)`.
 
