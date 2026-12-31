@@ -7,7 +7,8 @@
 | Badge | Meaning |
 |---|---|
 | **`[Implemented]`** | Implemented in `finsim-api` / `finsim-registry` (or sample participants for `/finsim/v1/*`) and verified by tests on `main`. |
-| **`[Proposed]`** | Endpoint shape proposed in an open or newly accepted ADR (`docs/adr/`); not yet implemented on `main`. |
+| **`[Contract only]`** | Defined in [`contract/finsim-v1.openapi.yaml`](../contract/finsim-v1.openapi.yaml) ahead of runtime implementation in subsequent phases. |
+| **`[Proposed]`** | Endpoint shape proposed in an open or newly accepted ADR (`docs/adr/`); not yet in OpenAPI or implemented on `main`. |
 | **`[Planned]`** | Tracked Milestone 2, Milestone 3, or Horizon roadmap item without an accepted implementation on `main` yet. |
 
 ---
@@ -53,7 +54,7 @@ FinSim routes to these endpoints **only** when the participant advertises the ma
 |---|---|---|---|---|
 | `CASH_DISPENSE` | `POST /finsim/v1/atm/dispenses` | `[Implemented]` | `201`, `200`, `400`, `409`, `422` | Execute physical cash dispense at an ATM participant ([ADR 0002](adr/0002-atm-participant-and-partial-dispense.md), `#33`/`#251`). Requires `Idempotency-Key`. Returns `DISPENSED`, `PARTIALLY_DISPENSED`, `NOT_DISPENSED`, or `DIAGNOSTICS_PENDING`. |
 | `CASH_DISPENSE` + `STATUS_QUERY` | `GET /finsim/v1/atm/dispenses/{transactionId}` | `[Implemented]` | `200`, `404` | Query physical dispense outcome (`DIAGNOSTICS_PENDING` when unsettled; `404 LEG_NOT_FOUND` if never received). |
-| `ACCOUNT_INQUIRY` | `GET /finsim/v1/accounts/{accountReference}/balance` | `[Proposed]` | `200`, `400`, `404`, `500` | Optional, capability-gated, read-only participant book balance inquiry ([ADR 0009](adr/0009-optional-account-inquiry-capability.md), `#171`). Reuses `Money`/`Provenance` with exactly 8 fractional digits (`"0.00000000"`). No `Idempotency-Key`; never used to resolve `UNKNOWN`. `400 INVALID_REQUEST`, `404 ACCOUNT_NOT_FOUND`, `500 INTERNAL_ERROR` (including unexpected negative balance). Contract-only in Phase 1; registry/sample/verifier implementations follow in subsequent PRs. |
+| `ACCOUNT_INQUIRY` | `GET /finsim/v1/accounts/{accountReference}/balance` | `[Contract only]` | `200`, `400`, `404`, `500` | Optional, capability-gated, read-only participant book balance inquiry ([ADR 0009](adr/0009-optional-account-inquiry-capability.md), `#171`). Reuses `Money`/`Provenance` with exactly 8 fractional digits (`"0.00000000"`). No `Idempotency-Key`; never used to resolve `UNKNOWN`. `400 INVALID_REQUEST`, `404 ACCOUNT_NOT_FOUND`, `500 INTERNAL_ERROR` (including unexpected negative balance). Contract-only in Phase 1; registry/sample/verifier implementations follow in subsequent PRs. |
 | `CARD_AUTHORIZATION` | Card authorization / void / expiry participant extension | `[Proposed]` | — | Optional capability-gated issuer hold lifecycle defined in accepted [ADR 0004](adr/0004-card-authorization-lifecycle.md) (`#204` / `#261`). Platform-managed card holds are `[Implemented]` in section 2.6 (`#296`); captures execute via standard sibling `Transfer` legs (`POST /finsim/v1/payments`). |
 
 > [!IMPORTANT]

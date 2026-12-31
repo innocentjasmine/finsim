@@ -134,11 +134,18 @@ class AccountInquiryContractTest {
     assertThat(amountOverride.get("pattern")).isEqualTo("^\\d+\\.\\d{8}$");
     assertThat((List<String>) amountOverride.get("examples")).contains("0.00000000");
 
-    // Payment input precision on Money remains unchanged (allows 1..8 decimals).
+    // Payment input precision on Money remains unchanged (exact existing pattern allowing 1..8
+    // decimals).
     Map<String, Object> moneySchema = (Map<String, Object>) schemas.get("Money");
     Map<String, Object> moneyAmount =
         (Map<String, Object>) ((Map<String, Object>) moneySchema.get("properties")).get("amount");
-    assertThat(moneyAmount.get("pattern")).isNotEqualTo("^\\d+\\.\\d{8}$");
+    String moneyPattern = String.valueOf(moneyAmount.get("pattern"));
+    assertThat(moneyPattern).isEqualTo("^\\d+(\\.\\d{1,8})?$");
+    assertThat("100").matches(moneyPattern);
+    assertThat("100.00").matches(moneyPattern);
+    assertThat("0.00000001").matches(moneyPattern);
+    assertThat("100.123456789").doesNotMatch(moneyPattern);
+    assertThat("-1.00").doesNotMatch(moneyPattern);
 
     assertThat(ApiErrorCode.find("ACCOUNT_NOT_FOUND")).isPresent();
     assertThat(ApiErrorCode.find("INTERNAL_ERROR")).isPresent();

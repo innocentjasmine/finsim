@@ -37,7 +37,12 @@ export type FaultStage =
 
 export type FaultBehavior = "BEFORE_PROCESSING" | "RESPONSE_LOST_AFTER_PROCESSING";
 
-export type Capability = "ACCOUNT_DEBIT" | "ACCOUNT_CREDIT" | "STATUS_QUERY" | "CASH_DISPENSE";
+export type Capability =
+  | "ACCOUNT_DEBIT"
+  | "ACCOUNT_CREDIT"
+  | "STATUS_QUERY"
+  | "CASH_DISPENSE"
+  | "ACCOUNT_INQUIRY";
 
 export type InstitutionType = "BANK" | "MERCHANT" | "PAYMENT_GATEWAY" | "ATM" | "CUSTOM";
 

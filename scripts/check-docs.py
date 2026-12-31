@@ -27,21 +27,32 @@ def check_catalogue(spec, catalogue):
         for method, op in item.items()
         if isinstance(op, dict) and "responses" in op
     }
+    remaining = dict(operations)
     rows = re.findall(
-        r"`([A-Z]+) (/[^`?]+)(?:\?[^`]+)?` \| `\[Implemented\]` \| ([^|]+)",
+        r"`([A-Z]+) (/[^`?]+)(?:\?[^`]+)?` \| `\[(Implemented|Contract only)\]` \| ([^|]+)",
         catalogue,
     )
-    for method, path, codes in rows:
+    for method, path, status, codes in rows:
         key = (method, path)
-        if key not in operations:
-            raise ValueError(f"Unexpected or duplicate implemented operation {key}")
-        expected = operations.pop(key)
+        if key not in remaining:
+            raise ValueError(f"Unexpected or duplicate {status.lower()} operation {key}")
+        expected = remaining.pop(key)
         actual = set(re.findall(r"`(\d{3})`", codes))
         if actual != expected:
             raise ValueError(f"{key} documents {actual}, OpenAPI declares {expected}")
-    if operations:
-        raise ValueError(f"Missing catalogue operations {list(operations)}")
-    print(f"Checked {len(rows)} implemented operations and their response codes")
+    proposed_rows = re.findall(
+        r"`([A-Z]+) (/[^`?]+)(?:\?[^`]+)?` \| `\[Proposed\]` \|",
+        catalogue,
+    )
+    for method, path in proposed_rows:
+        key = (method, path)
+        if key in operations:
+            raise ValueError(
+                f"Operation {key} is marked [Proposed] but already exists in OpenAPI"
+            )
+    if remaining:
+        raise ValueError(f"Missing catalogue operations {list(remaining)}")
+    print(f"Checked {len(rows)} implemented/contract-only operations and their response codes")
 
 
 def example_errors(schema, name, payload):
