@@ -62,6 +62,9 @@ const networksFixture: Network[] = [
 
 const unknownTransfer: TransferResponse = {
   transactionId: "tx-delayed",
+  networkId: "sandbox",
+  createdAt: "2026-01-01T00:00:00Z",
+  updatedAt: "2026-01-01T00:00:00Z",
   state: "UNKNOWN",
   currentStage: "CREDIT_DESTINATION",
   reasonCode: null,
@@ -82,7 +85,31 @@ beforeEach(() => {
   window.sessionStorage.clear();
   api.listNetworks.mockResolvedValue(networksFixture);
   api.checkHealth.mockResolvedValue(true);
-  api.getNetworkDirectory.mockResolvedValue({ networkId: "sandbox", participants: [] });
+  api.getNetworkDirectory.mockResolvedValue({
+    networkId: "sandbox",
+    name: "Sandbox",
+    currencies: ["USD"],
+    participants: [
+      {
+        id: "bank-a",
+        name: "Bank A",
+        type: "BANK",
+        baseUrl: "http://bank-a:9001",
+        capabilities: ["ACCOUNT_DEBIT", "ACCOUNT_CREDIT", "STATUS_QUERY"],
+        status: "ACTIVE",
+        provenance: "SYNTHETIC",
+      },
+      {
+        id: "bank-b",
+        name: "Bank B",
+        type: "BANK",
+        baseUrl: "http://bank-b:9002",
+        capabilities: ["ACCOUNT_DEBIT", "ACCOUNT_CREDIT", "STATUS_QUERY"],
+        status: "ACTIVE",
+        provenance: "SYNTHETIC",
+      },
+    ],
+  });
   api.listFaults.mockResolvedValue([]);
   api.clearFaults.mockResolvedValue(undefined);
   api.getTrace.mockResolvedValue({ transactionId: "tx-delayed", events: [] });
@@ -119,6 +146,7 @@ describe("App and Workbench scope integration", () => {
       const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
 
       await user.click(await screen.findByRole("button", { name: /Timeout → UNKNOWN/ }));
+      await user.click(screen.getByRole("button", { name: "Run Preset" }));
       await waitFor(() => expect(api.addFault).toHaveBeenCalledOnce());
 
       // Navigate away so WorkbenchView unmounts before the scope change.
@@ -188,4 +216,83 @@ describe("App and Workbench scope integration", () => {
     expect(await screen.findByRole("button", { name: "Resolve Transfer" })).toBeInTheDocument();
     expect(new URLSearchParams(window.location.search).get("tx")).toBe("tx-delayed");
   });
+
+  it("shows a deep-linked payment in its own network, not in the one the link names", async () => {
+    window.history.replaceState({}, "", "/?tab=workbench&mode=live&network=other&tx=tx-delayed");
+
+    renderWithProviders(<App />);
+
+    expect(await screen.findByRole("button", { name: "Resolve Transfer" })).toBeInTheDocument();
+    expect(await screen.findByRole("combobox", { name: /network/i })).toHaveValue("sandbox");
+    expect(window.location.search).toContain("network=sandbox");
+    expect(window.location.search).toContain("tx=tx-delayed");
+    expect(screen.getByText("tx-delayed belongs to network sandbox. Switched to it.")).toBeInTheDocument();
+  });
+
+  it("switches to the network of a payment looked up by its ID", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState({}, "", "/?tab=traces&mode=live&network=other");
+
+    renderWithProviders(<App />);
+
+    const network = await screen.findByRole("combobox", { name: /network/i });
+    expect(network).toHaveValue("other");
+    await user.type(screen.getByRole("textbox", { name: "Lookup transactionId" }), "tx-delayed");
+    await user.click(screen.getByRole("button", { name: "Search transfer" }));
+
+    await waitFor(() => expect(network).toHaveValue("sandbox"));
+    expect(new URLSearchParams(window.location.search).get("tx")).toBe("tx-delayed");
+    expect(screen.getByText("tx-delayed belongs to network sandbox. Switched to it.")).toBeInTheDocument();
+  });
+
+  it("does not open a payment whose network is not in the list", async () => {
+    api.getTransfer.mockResolvedValue({ ...unknownTransfer, networkId: "removed" });
+    window.history.replaceState({}, "", "/?tab=workbench&mode=live&network=other&tx=tx-delayed");
+
+    renderWithProviders(<App />);
+
+    expect(
+      await screen.findByText("tx-delayed belongs to network removed, which is not available here."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Resolve Transfer" })).not.toBeInTheDocument();
+    expect(new URLSearchParams(window.location.search).get("network")).toBe("other");
+    expect(new URLSearchParams(window.location.search).get("tx")).toBeNull();
+  });
+
+  it.each(["network", "mode", "origin"])(
+    "drops the reply to a Send that was awaited when the %s changed",
+    async (change) => {
+      const user = userEvent.setup();
+      let reply!: (tx: TransferResponse) => void;
+      api.createTransfer.mockReturnValue(
+        new Promise<TransferResponse>((resolve) => {
+          reply = resolve;
+        }),
+      );
+      window.history.replaceState({}, "", "/?tab=workbench&mode=live&network=sandbox");
+
+      renderWithProviders(<App />);
+
+      const send = await screen.findByRole("button", { name: "Send Transfer" });
+      await waitFor(() => expect(send).toBeEnabled());
+      await user.click(send);
+      await waitFor(() => expect(api.createTransfer).toHaveBeenCalledOnce());
+
+      if (change === "network") {
+        await user.selectOptions(await screen.findByRole("combobox", { name: /network/i }), "other");
+      } else if (change === "mode") {
+        await user.click(screen.getByRole("button", { name: "Demo Mode" }));
+      } else {
+        await user.click(
+          screen.getByRole("button", { name: "Configure Live API connection and Operator Token" }),
+        );
+        await user.type(await screen.findByLabelText(/Base URL/i), "http://other-host:8080");
+        await user.click(screen.getByRole("button", { name: "Apply" }));
+      }
+      await act(async () => reply(unknownTransfer));
+
+      expect(screen.queryByRole("button", { name: "Resolve Transfer" })).not.toBeInTheDocument();
+      expect(new URLSearchParams(window.location.search).get("tx")).toBeNull();
+    },
+  );
 });

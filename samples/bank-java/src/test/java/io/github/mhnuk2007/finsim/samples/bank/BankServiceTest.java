@@ -68,6 +68,26 @@ class BankServiceTest {
   }
 
   @Test
+  void theLargestAmountsKeepEveryDecimalThroughDuplicatesAndTheWayBack() {
+    String[][] steps = {
+      {"CREDIT", "10000000000000.00000001", "10000000000250.00000001"},
+      {"CREDIT", "0.00000001", "10000000000250.00000002"},
+      {"CREDIT", "89999999999749.99999997", "99999999999999.99999999"},
+      {"DEBIT", "89999999999749.99999997", "10000000000250.00000002"},
+      {"DEBIT", "0.00000001", "10000000000250.00000001"},
+      {"DEBIT", "10000000000000.00000001", "250.00000000"},
+    };
+    for (int i = 0; i < steps.length; i++) {
+      PaymentLegRequest request =
+          leg("tx-boundary-" + i, Direction.valueOf(steps[i][0]), "ACC-2", steps[i][1]);
+      for (int status : new int[] {201, 200}) {
+        assertThat(bank.applyLeg("key-boundary-" + i, request).status()).isEqualTo(status);
+        assertThat(bank.balanceOf("ACC-2").toPlainString()).isEqualTo(steps[i][2]);
+      }
+    }
+  }
+
+  @Test
   void insufficientFundsIsRejectedWithAm04AndChangesNothing() {
     Outcome o = bank.applyLeg("key-0003-a", leg("tx-3", Direction.DEBIT, "ACC-1", "5000.00"));
 

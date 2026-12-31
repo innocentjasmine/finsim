@@ -77,6 +77,44 @@ def test_idempotency_replay_and_conflict_do_not_apply_twice():
     assert bank._balances["ACC-1"] == Decimal("400.00")
 
 
+def test_the_largest_amounts_keep_every_decimal_through_duplicates_and_the_way_back():
+    steps = [
+        ("CREDIT", "10000000000000.00000001", "10000000000100.00000001"),
+        ("CREDIT", "0.00000001", "10000000000100.00000002"),
+        ("CREDIT", "89999999999899.99999997", "99999999999999.99999999"),
+        ("DEBIT", "89999999999899.99999997", "10000000000100.00000002"),
+        ("DEBIT", "0.00000001", "10000000000100.00000001"),
+        ("DEBIT", "10000000000000.00000001", "100.00000000"),
+    ]
+    for step, (direction, amount, balance) in enumerate(steps):
+        for expected_status in (201, 200):
+            response = client.post(
+                "/finsim/v1/payments",
+                headers={"Idempotency-Key": f"boundary-{step}"},
+                json=payload(f"step-{step}", direction, "ACC-2", amount),
+            )
+            assert response.status_code == expected_status
+            assert f"{bank._balances['ACC-2']:.8f}" == balance
+
+
+def test_more_than_14_whole_digits_are_refused_and_change_nothing():
+    amount = client.post(
+        "/finsim/v1/payments",
+        headers={"Idempotency-Key": "limit-amount"},
+        json=payload("limit-amount", "CREDIT", "ACC-2", "100000000000000"),
+    )
+    assert amount.status_code == 400 and amount.json()["code"] == "INVALID_REQUEST"
+    balance = client.post(
+        "/finsim/v1/payments",
+        headers={"Idempotency-Key": "limit-balance"},
+        json=payload("limit-balance", "CREDIT", "ACC-2", "99999999999900"),
+    )
+    assert balance.status_code == 422 and balance.json()["code"] == "AM02"
+    status = client.get("/finsim/v1/payments/limit-balance?leg=CREDIT")
+    assert status.json()["reasonCode"] == "AM02"
+    assert bank._balances["ACC-2"] == Decimal("100.00")
+
+
 def test_validation_and_not_found_errors():
     assert client.post("/finsim/v1/payments", json=payload()).status_code == 400
     invalid = client.post(

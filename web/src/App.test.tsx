@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { act, cleanup, screen, waitFor } from "@testing-library/react";
+import { onlineManager } from "@tanstack/react-query";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TransferResponse } from "@/api/types";
@@ -54,6 +55,9 @@ vi.mock("@/components/clock/VirtualClockWidget", () => ({
 
 const savedTransfer: TransferResponse = {
   transactionId: "tx-restored",
+  networkId: "sandbox",
+  createdAt: "2026-01-01T00:00:00Z",
+  updatedAt: "2026-01-01T00:00:00Z",
   state: "COMPLETED",
   currentStage: "COMPLETED",
   reasonCode: null,
@@ -101,6 +105,18 @@ describe("App shell", () => {
     expect(screen.getByTestId("workbench-state")).toHaveAttribute("data-mode", "demo");
   });
 
+  it("says which mode is on without its colour", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<App />);
+    const modes = within(screen.getByRole("group", { name: "Connection mode" }));
+    const demo = modes.getByRole("button", { name: "Demo Mode" });
+    const live = modes.getByRole("button", { name: "Live API" });
+    expect([demo, live].map((mode) => mode.ariaPressed)).toEqual(["true", "false"]);
+
+    await user.click(live);
+    expect([demo, live].map((mode) => mode.ariaPressed)).toEqual(["false", "true"]);
+  });
+
   it("fetches the selected transfer from a deep link", async () => {
     window.history.replaceState(
       {},
@@ -112,6 +128,131 @@ describe("App shell", () => {
 
     await waitFor(() => expect(screen.getByTestId("traces-state")).toHaveTextContent("tx-restored"));
     expect(screen.getByRole("button", { name: "Live API" })).toHaveClass("bg-white");
+  });
+
+  it("says in the Live API settings why the API does not count as connected", async () => {
+    const user = userEvent.setup();
+    api.checkHealth.mockRejectedValue(new Error("This site answered, but not as a FinSim API."));
+    window.history.replaceState({}, "", "/?mode=live");
+    renderWithProviders(<App />);
+
+    await user.click(
+      await screen.findByRole("button", { name: /Configure Live API connection/ }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "This site answered, but not as a FinSim API.",
+    );
+    expect(screen.getByText("Unreachable")).toBeInTheDocument();
+  });
+
+  describe("the state of the Live connection", () => {
+    /** Each health check waits until its test answers it. */
+    const answers: { up: () => void; down: () => void }[] = [];
+    const answer = (index: number, how: "up" | "down") =>
+      act(async () => {
+        answers[index][how]();
+        await vi.advanceTimersByTimeAsync(0);
+      });
+    const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+    const trigger = () => screen.getByRole("button", { name: /Configure Live API connection/ });
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      answers.length = 0;
+      api.checkHealth.mockImplementation(
+        () =>
+          new Promise((resolve, reject) => {
+            answers.push({ up: () => resolve(true), down: () => reject(new Error("No answer.")) });
+          }),
+      );
+      window.history.replaceState({}, "", "/?mode=live");
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+      onlineManager.setOnline(true);
+    });
+
+    it.each([
+      ["up", "Connected"],
+      ["down", "Unreachable"],
+    ] as const)("is Checking until the first answer (%s)", async (how, state) => {
+      renderWithProviders(<App />);
+      expect(trigger()).toHaveTextContent("Checking");
+      await answer(0, how);
+      expect(trigger()).toHaveTextContent(state);
+    });
+
+    it("keeps the last answer while the next check runs", async () => {
+      renderWithProviders(<App />);
+      await answer(0, "down");
+      await act(() => vi.advanceTimersByTimeAsync(15_000));
+      expect(answers).toHaveLength(2);
+      expect(trigger()).toHaveTextContent("Unreachable");
+      await answer(1, "up");
+      expect(trigger()).toHaveTextContent("Connected");
+    });
+
+    it("does not stay Connected when the browser goes offline", async () => {
+      renderWithProviders(<App />);
+      await answer(0, "up");
+      act(() => onlineManager.setOnline(false));
+      await act(() => vi.advanceTimersByTimeAsync(15_000));
+      expect(answers).toHaveLength(2);
+      await answer(1, "down");
+      expect(trigger()).toHaveTextContent("Unreachable");
+    });
+
+    it("drops an answer that arrives after a mode change", async () => {
+      renderWithProviders(<App />);
+      click("Demo Mode");
+      click("Live API");
+      expect(answers).toHaveLength(2);
+      await answer(0, "down");
+      expect(trigger()).toHaveTextContent("Checking");
+      await answer(1, "up");
+      expect(trigger()).toHaveTextContent("Connected");
+    });
+
+    it("checks a new API address before it calls it Connected", async () => {
+      renderWithProviders(<App />);
+      await answer(0, "up");
+      fireEvent.click(trigger());
+      click("localhost:8080");
+      click("Apply");
+      expect(trigger()).toHaveTextContent("Checking");
+    });
+  });
+
+  it.each([
+    ["?tab=workbench&mode=demo&network=sandbox", "demo"],
+    ["", "live"],
+  ])("opens %j in %s when the build's default is Live", async (search, mode) => {
+    vi.stubEnv("VITE_DEFAULT_MODE", "live");
+    vi.resetModules();
+    const { App: LiveByDefault } = await import("./App");
+    vi.unstubAllEnvs();
+    window.history.replaceState({}, "", `/cockpit/${search}`);
+    renderWithProviders(<LiveByDefault />);
+
+    expect(screen.getByTestId("workbench-state")).toHaveAttribute("data-mode", mode);
+    expect(api.checkHealth).toHaveBeenCalledTimes(mode === "live" ? 1 : 0);
+    expect(window.location.pathname + window.location.search).toBe(
+      `/cockpit/?tab=workbench&mode=${mode}&network=sandbox`,
+    );
+  });
+
+  it.each(["Cancel", "Apply"])("puts the focus back on the Live API trigger after %s", async (name) => {
+    const user = userEvent.setup();
+    window.history.replaceState({}, "", "/?mode=live");
+    renderWithProviders(<App />);
+    const trigger = await screen.findByRole("button", { name: /Configure Live API connection/ });
+
+    await user.click(trigger);
+    await user.click(screen.getByRole("button", { name }));
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
   });
 
   it("persists the selected theme", async () => {
@@ -148,6 +289,7 @@ describe("App shell", () => {
     const user = userEvent.setup();
     const uncachedTransfer: TransferResponse = {
       ...savedTransfer,
+      networkId: "fednow",
       transactionId: "tx-uncached",
     };
     api.listNetworks.mockResolvedValue([

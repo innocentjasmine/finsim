@@ -1,0 +1,484 @@
+[ {
+  "operation" : "createTransfer",
+  "status" : 201,
+  "body" : {
+    "transactionId" : "tx-1",
+    "state" : "COMPLETED",
+    "currentStage" : "credit_destination",
+    "reasonCode" : null,
+    "emittedBy" : null,
+    "pendingAction" : "NONE",
+    "needsManualReview" : false,
+    "from" : {
+      "institutionId" : "bank-a",
+      "accountReference" : "ACC-1"
+    },
+    "to" : {
+      "institutionId" : "bank-b",
+      "accountReference" : "ACC-2"
+    },
+    "money" : {
+      "amount" : "10",
+      "currency" : "USD"
+    },
+    "reference" : "contract",
+    "stageHistory" : [ {
+      "stage" : "created",
+      "outcome" : "PASSED",
+      "at" : "2026-01-01T00:00:00Z",
+      "details" : "Transfer created"
+    }, {
+      "stage" : "accepted",
+      "outcome" : "PASSED",
+      "at" : "2026-01-01T00:00:00Z",
+      "details" : null
+    }, {
+      "stage" : "debit_source",
+      "outcome" : "PASSED",
+      "at" : "2026-01-01T00:00:00Z",
+      "details" : null
+    }, {
+      "stage" : "credit_destination",
+      "outcome" : "PASSED",
+      "at" : "2026-01-01T00:00:00Z",
+      "details" : null
+    } ],
+    "provenance" : "SYNTHETIC",
+    "networkId" : "sandbox",
+    "createdAt" : "2026-01-01T00:00:00Z",
+    "updatedAt" : "2026-01-01T00:00:00Z"
+  }
+}, {
+  "operation" : "createTransfer",
+  "status" : 409,
+  "body" : {
+    "code" : "IDEMPOTENCY_CONFLICT",
+    "message" : "Idempotency-Key 'contract-completed' was already used with a different request payload.",
+    "stage" : null,
+    "emittedBy" : null,
+    "traceId" : null
+  }
+}, {
+  "operation" : "createTransfer",
+  "status" : 400,
+  "body" : {
+    "code" : "MISSING_IDEMPOTENCY_KEY",
+    "message" : "Missing or invalid Idempotency-Key header: length must be between 8 and 128 characters.",
+    "stage" : null,
+    "emittedBy" : null,
+    "traceId" : null
+  }
+}, {
+  "operation" : "createTransfer",
+  "status" : 201,
+  "body" : {
+    "transactionId" : "tx-2",
+    "state" : "REJECTED",
+    "currentStage" : "debit_source",
+    "reasonCode" : "AM04",
+    "emittedBy" : "SOURCE",
+    "pendingAction" : "NONE",
+    "needsManualReview" : false,
+    "from" : {
+      "institutionId" : "bank-a",
+      "accountReference" : "ACC-1"
+    },
+    "to" : {
+      "institutionId" : "bank-b",
+      "accountReference" : "ACC-2"
+    },
+    "money" : {
+      "amount" : "10",
+      "currency" : "USD"
+    },
+    "reference" : "contract",
+    "stageHistory" : [ {
+      "stage" : "created",
+      "outcome" : "PASSED",
+      "at" : "2026-01-01T00:00:00Z",
+      "details" : "Transfer created"
+    }, {
+      "stage" : "accepted",
+      "outcome" : "PASSED",
+      "at" : "2026-01-01T00:00:00Z",
+      "details" : null
+    }, {
+      "stage" : "debit_source",
+      "outcome" : "PASSED",
+      "at" : "2026-01-01T00:00:00Z",
+      "details" : null
+    }, {
+      "stage" : "debit_source",
+      "outcome" : "FAILED",
+      "at" : "2026-01-01T00:00:00Z",
+      "details" : "Insufficient funds"
+    } ],
+    "provenance" : "SYNTHETIC",
+    "networkId" : "sandbox",
+    "createdAt" : "2026-01-01T00:00:00Z",
+    "updatedAt" : "2026-01-01T00:00:00Z"
+  }
+}, {
+  "operation" : "createTransfer",
+  "status" : 201,
+  "body" : {
+    "transactionId" : "tx-3",
+    "state" : "UNKNOWN",
+    "currentStage" : "credit_destination",
+    "reasonCode" : null,
+    "emittedBy" : null,
+    "pendingAction" : "RETRY_CREDIT",
+    "needsManualReview" : false,
+    "from" : {
+      "institutionId" : "bank-a",
+      "accountReference" : "ACC-1"
+    },
+    "to" : {
+      "institutionId" : "bank-b",
+      "accountReference" : "ACC-2"
+    },
+    "money" : {
+      "amount" : "10",
+      "currency" : "USD"
+    },
+    "reference" : "contract",
+    "stageHistory" : [ {
+      "stage" : "created",
+      "outcome" : "PASSED",
+      "at" : "2026-01-01T00:00:00Z",
+      "details" : "Transfer created"
+    }, {
+      "stage" : "accepted",
+      "outcome" : "PASSED",
+      "at" : "2026-01-01T00:00:00Z",
+      "details" : null
+    }, {
+      "stage" : "debit_source",
+      "outcome" : "PASSED",
+      "at" : "2026-01-01T00:00:00Z",
+      "details" : null
+    }, {
+      "stage" : "credit_destination",
+      "outcome" : "UNKNOWN",
+      "at" : "2026-01-01T00:00:00Z",
+      "details" : "Read timed out"
+    } ],
+    "provenance" : "SYNTHETIC",
+    "networkId" : "sandbox",
+    "createdAt" : "2026-01-01T00:00:00Z",
+    "updatedAt" : "2026-01-01T00:00:00Z"
+  }
+}, {
+  "operation" : "getTransfer",
+  "status" : 200,
+  "body" : {
+    "transactionId" : "tx-4",
+    "state" : "UNKNOWN",
+    "currentStage" : "compensate_unfulfilled",
+    "reasonCode" : null,
+    "emittedBy" : null,
+    "pendingAction" : "COMPENSATE_UNFULFILLED",
+    "needsManualReview" : false,
+    "from" : {
+      "institutionId" : "bank-a",
+      "accountReference" : "ACC-1"
+    },
+    "to" : {
+      "institutionId" : "atm-01",
+      "accountReference" : "TERMINAL"
+    },
+    "money" : {
+      "amount" : "200.00000000",
+      "currency" : "USD"
+    },
+    "reference" : "contract",
+    "stageHistory" : [ {
+      "stage" : "created",
+      "outcome" : "PASSED",
+      "at" : "2026-01-01T00:00:00Z",
+      "details" : "Transfer created"
+    }, {
+      "stage" : "accepted",
+      "outcome" : "PASSED",
+      "at" : "2026-01-01T00:00:00Z",
+      "details" : null
+    }, {
+      "stage" : "WITHDRAWAL_REQUESTED",
+      "outcome" : "PASSED",
+      "at" : "2026-01-01T00:00:00Z",
+      "details" : null
+    }, {
+      "stage" : "DEBIT_COMMITTED",
+      "outcome" : "PASSED",
+      "at" : "2026-01-01T00:00:00Z",
+      "details" : "Committed DEBIT at bank-a"
+    }, {
+      "stage" : "DISPENSE_STATUS_CONFIRMED",
+      "outcome" : "PASSED",
+      "at" : "2026-01-01T00:00:00Z",
+      "details" : "ATM confirmed PARTIALLY_DISPENSED (dispensed=80.00, unfulfilled=120.00)"
+    }, {
+      "stage" : "compensate_unfulfilled",
+      "outcome" : "UNKNOWN",
+      "at" : "2026-01-01T00:00:00Z",
+      "details" : "Compensating credit timed out: Read timed out"
+    } ],
+    "provenance" : "SYNTHETIC",
+    "networkId" : "sandbox",
+    "createdAt" : "2026-01-01T00:00:00Z",
+    "updatedAt" : "2026-01-01T00:00:00Z"
+  }
+}, {
+  "operation" : "getTrace",
+  "status" : 200,
+  "body" : {
+    "transactionId" : "tx-4",
+    "events" : [ {
+      "at" : "2026-01-01T00:00:00Z",
+      "kind" : "STAGE",
+      "stage" : "WITHDRAWAL_REQUESTED"
+    }, {
+      "at" : "2026-01-01T00:00:00Z",
+      "kind" : "STATE_CHANGE",
+      "stage" : "created",
+      "toState" : "CREATED"
+    }, {
+      "at" : "2026-01-01T00:00:00Z",
+      "kind" : "STATE_CHANGE",
+      "stage" : "accepted",
+      "fromState" : "CREATED",
+      "toState" : "ACCEPTED"
+    }, {
+      "at" : "2026-01-01T00:00:00Z",
+      "kind" : "STATE_CHANGE",
+      "stage" : "WITHDRAWAL_REQUESTED",
+      "fromState" : "ACCEPTED",
+      "toState" : "IN_PROGRESS"
+    }, {
+      "at" : "2026-01-01T00:00:00Z",
+      "kind" : "OUTBOUND_CALL",
+      "stage" : "debit_source",
+      "target" : "bank-a",
+      "request" : {
+        "transactionId" : "tx-4",
+        "direction" : "DEBIT",
+        "accountReference" : "ACC-1",
+        "money" : {
+          "amount" : "200.00",
+          "currency" : "USD"
+        },
+        "reference" : "contract",
+        "provenance" : "SYNTHETIC"
+      },
+      "response" : {
+        "status" : "COMPLETED",
+        "reasonCode" : null,
+        "participantReference" : "debit-2",
+        "errorMessage" : null
+      },
+      "durationMs" : 0
+    }, {
+      "at" : "2026-01-01T00:00:00Z",
+      "kind" : "STAGE",
+      "stage" : "DEBIT_COMMITTED"
+    }, {
+      "at" : "2026-01-01T00:00:00Z",
+      "kind" : "STAGE",
+      "stage" : "atm_dispense"
+    }, {
+      "at" : "2026-01-01T00:00:00Z",
+      "kind" : "OUTBOUND_CALL",
+      "stage" : "atm_dispense",
+      "target" : "atm-01",
+      "request" : {
+        "transactionId" : "tx-4",
+        "terminalId" : "atm-01",
+        "money" : {
+          "amount" : "200.00",
+          "currency" : "USD"
+        },
+        "reference" : "contract",
+        "provenance" : "SYNTHETIC"
+      },
+      "response" : {
+        "status" : "COMPLETED",
+        "response" : {
+          "eventType" : "DISPENSE_STATUS_CONFIRMED",
+          "terminalId" : "atm-01",
+          "transactionId" : "tx-4",
+          "currency" : "USD",
+          "requestedAmount" : "200.00",
+          "dispensedAmount" : "80.00",
+          "unfulfilledAmount" : "120.00",
+          "status" : "PARTIALLY_DISPENSED",
+          "reasonCode" : "ATM_HARDWARE_FAULT",
+          "provenance" : "SYNTHETIC"
+        },
+        "reasonCode" : "ATM_HARDWARE_FAULT",
+        "errorMessage" : null
+      },
+      "durationMs" : 0
+    }, {
+      "at" : "2026-01-01T00:00:00Z",
+      "kind" : "STAGE",
+      "stage" : "DISPENSE_STATUS_CONFIRMED"
+    }, {
+      "at" : "2026-01-01T00:00:00Z",
+      "kind" : "STAGE",
+      "stage" : "compensate_unfulfilled"
+    }, {
+      "at" : "2026-01-01T00:00:00Z",
+      "kind" : "OUTBOUND_CALL",
+      "stage" : "compensate_unfulfilled",
+      "target" : "bank-a",
+      "request" : {
+        "transactionId" : "tx-4-adj",
+        "direction" : "CREDIT",
+        "accountReference" : "ACC-1",
+        "money" : {
+          "amount" : "120.00",
+          "currency" : "USD"
+        },
+        "reference" : "contract",
+        "provenance" : "SYNTHETIC"
+      },
+      "response" : {
+        "status" : "TIMED_OUT",
+        "reasonCode" : null,
+        "participantReference" : null,
+        "errorMessage" : "Read timed out"
+      },
+      "durationMs" : 0
+    }, {
+      "at" : "2026-01-01T00:00:00Z",
+      "kind" : "STATE_CHANGE",
+      "stage" : "compensate_unfulfilled",
+      "fromState" : "IN_PROGRESS",
+      "toState" : "UNKNOWN"
+    } ]
+  }
+}, {
+  "operation" : "getNetworkDirectory",
+  "status" : 200,
+  "body" : {
+    "networkId" : "sandbox",
+    "name" : "Sandbox",
+    "currencies" : [ "USD" ],
+    "participants" : [ {
+      "id" : "atm-01",
+      "name" : "Sample ATM",
+      "type" : "ATM",
+      "baseUrl" : "http://localhost:9005",
+      "capabilities" : [ "STATUS_QUERY", "CASH_DISPENSE" ],
+      "status" : "ACTIVE",
+      "provenance" : "SYNTHETIC"
+    }, {
+      "id" : "bank-a",
+      "name" : "Bank A (sample, Java)",
+      "type" : "BANK",
+      "baseUrl" : "http://localhost:9001",
+      "capabilities" : [ "ACCOUNT_DEBIT", "ACCOUNT_CREDIT", "STATUS_QUERY" ],
+      "status" : "ACTIVE",
+      "provenance" : "SYNTHETIC"
+    }, {
+      "id" : "bank-b",
+      "name" : "Bank B (sample, Java)",
+      "type" : "BANK",
+      "baseUrl" : "http://localhost:9002",
+      "capabilities" : [ "ACCOUNT_DEBIT", "ACCOUNT_CREDIT", "STATUS_QUERY" ],
+      "status" : "ACTIVE",
+      "provenance" : "SYNTHETIC"
+    } ]
+  }
+}, {
+  "operation" : "getTransfer",
+  "status" : 404,
+  "body" : {
+    "code" : "NOT_FOUND",
+    "message" : "Transfer not found: missing",
+    "stage" : null,
+    "emittedBy" : null,
+    "traceId" : null
+  }
+}, {
+  "operation" : "listTransfers",
+  "status" : 200,
+  "body" : {
+    "items" : [ {
+      "transactionId" : "tx-4",
+      "state" : "UNKNOWN",
+      "currentStage" : "compensate_unfulfilled",
+      "reasonCode" : null,
+      "emittedBy" : null,
+      "pendingAction" : "COMPENSATE_UNFULFILLED",
+      "needsManualReview" : false,
+      "from" : {
+        "institutionId" : "bank-a",
+        "accountReference" : "ACC-1"
+      },
+      "to" : {
+        "institutionId" : "atm-01",
+        "accountReference" : "TERMINAL"
+      },
+      "money" : {
+        "amount" : "200.00000000",
+        "currency" : "USD"
+      },
+      "reference" : "contract",
+      "provenance" : "SYNTHETIC",
+      "networkId" : "sandbox",
+      "createdAt" : "2026-01-01T00:00:00Z",
+      "updatedAt" : "2026-01-01T00:00:00Z"
+    }, {
+      "transactionId" : "tx-3",
+      "state" : "UNKNOWN",
+      "currentStage" : "credit_destination",
+      "reasonCode" : null,
+      "emittedBy" : null,
+      "pendingAction" : "RETRY_CREDIT",
+      "needsManualReview" : false,
+      "from" : {
+        "institutionId" : "bank-a",
+        "accountReference" : "ACC-1"
+      },
+      "to" : {
+        "institutionId" : "bank-b",
+        "accountReference" : "ACC-2"
+      },
+      "money" : {
+        "amount" : "10.00000000",
+        "currency" : "USD"
+      },
+      "reference" : "contract",
+      "provenance" : "SYNTHETIC",
+      "networkId" : "sandbox",
+      "createdAt" : "2026-01-01T00:00:00Z",
+      "updatedAt" : "2026-01-01T00:00:00Z"
+    } ],
+    "total" : 4,
+    "limit" : 2,
+    "offset" : 0
+  }
+}, {
+  "operation" : "addFault",
+  "status" : 201,
+  "body" : {
+    "faultId" : "id-5",
+    "target" : "atm-01",
+    "type" : "TIMEOUT",
+    "probability" : 1.0,
+    "stage" : "QUERY_DISPENSE",
+    "behavior" : "BEFORE_PROCESSING"
+  }
+}, {
+  "operation" : "listFaults",
+  "status" : 200,
+  "body" : [ {
+    "faultId" : "id-5",
+    "target" : "atm-01",
+    "type" : "TIMEOUT",
+    "probability" : 1.0,
+    "stage" : "QUERY_DISPENSE",
+    "behavior" : "BEFORE_PROCESSING"
+  } ]
+} ]

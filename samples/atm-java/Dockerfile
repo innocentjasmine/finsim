@@ -17,18 +17,10 @@ COPY samples/atm-java samples/atm-java
 # Ensure executable permissions and Unix line endings for gradlew
 RUN sed -i 's/\r$//' gradlew && chmod +x gradlew
 
-# If a pre-built executable jar is present in the context, use it; otherwise build using Gradle
-RUN mkdir -p /build-output && \
-    JAR_PATH=$(ls samples/atm-java/build/libs/*.jar 2>/dev/null | grep -v 'plain' | head -n 1 || true) && \
-    if [ -n "${JAR_PATH}" ] && [ -f "${JAR_PATH}" ]; then \
-      echo "Using pre-built jar: ${JAR_PATH}"; \
-      cp "${JAR_PATH}" /build-output/app.jar; \
-    else \
-      echo "Building sample-atm-java with Gradle..."; \
-      ./gradlew :sample-atm-java:bootJar --no-daemon -x test && \
-      BUILT_JAR=$(ls samples/atm-java/build/libs/*.jar | grep -v 'plain' | head -n 1) && \
-      cp "${BUILT_JAR}" /build-output/app.jar; \
-    fi
+# Always built from the sources above: .dockerignore keeps the host's own build output out
+RUN ./gradlew :sample-atm-java:bootJar --no-daemon -x test && \
+    mkdir -p /build-output && \
+    cp $(ls samples/atm-java/build/libs/*.jar | grep -v 'plain') /build-output/app.jar
 
 # Stage 2: Minimal runtime image
 FROM eclipse-temurin:21

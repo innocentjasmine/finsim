@@ -1001,7 +1001,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "500":
-          description: Simulation is in `FAILED_RESTORE` state until reset recovers (`SIMULATION_RESTORE_FAILED`).
+          description: Simulation is in `FAILED_RESTORE` state until reset recovers (`SIMULATION_RESTORE_FAILED`), or the clock could not be advanced (`INTERNAL_ERROR`).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1041,7 +1041,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "500":
-          description: Simulation is in `FAILED_RESTORE` state; reset required (`SIMULATION_RESTORE_FAILED`).
+          description: Simulation is in `FAILED_RESTORE` state; reset required (`SIMULATION_RESTORE_FAILED`), or the snapshot could not be captured (`INTERNAL_ERROR`).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1089,7 +1089,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "500":
-          description: Post-commit activation failed and simulation entered `FAILED_RESTORE` (`SIMULATION_RESTORE_FAILED`).
+          description: Post-commit activation failed and simulation entered `FAILED_RESTORE` (`SIMULATION_RESTORE_FAILED`), or the restore failed before its commit and left the active run unchanged (`INTERNAL_ERROR`).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1128,7 +1128,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "500":
-          description: Post-commit reset activation failed (`SIMULATION_RESTORE_FAILED`).
+          description: Post-commit reset activation failed (`SIMULATION_RESTORE_FAILED`), or the reset failed before its commit and left the active run unchanged (`INTERNAL_ERROR`).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1325,10 +1325,13 @@ components:
         state: { $ref: "#/components/schemas/TransferState" }
         currentStage: { type: string, examples: [credit_destination] }
         reasonCode:
-          type: string
-          description: Rejection reason code when state is REJECTED. Uses ISO 20022 reason codes where one exists.
+          type: [string, "null"]
+          description: Rejection reason code when state is REJECTED, null while there is none. Uses ISO 20022 reason codes where one exists.
           examples: [AC04, AM04, DUPL, FINSIM_TIMEOUT, ROUTING_ERROR]
-        emittedBy: { type: string, enum: [FINSIM, SOURCE, DESTINATION] }
+        emittedBy:
+          type: [string, "null"]
+          enum: [FINSIM, SOURCE, DESTINATION, null]
+          description: Who gave the reason code, null while there is none.
         pendingAction:
           type: string
           enum: [NONE, RETRY_CREDIT, REVERSE_DEBIT, QUERY_DISPENSE, COMPENSATE_UNFULFILLED]
@@ -1356,10 +1359,13 @@ components:
         state: { $ref: "#/components/schemas/TransferState" }
         currentStage: { type: string, examples: [credit_destination] }
         reasonCode:
-          type: string
-          description: Rejection reason code when state is REJECTED. Uses ISO 20022 reason codes where one exists.
+          type: [string, "null"]
+          description: Rejection reason code when state is REJECTED, null while there is none. Uses ISO 20022 reason codes where one exists.
           examples: [AC04, AM04, DUPL, FINSIM_TIMEOUT, ROUTING_ERROR]
-        emittedBy: { type: string, enum: [FINSIM, SOURCE, DESTINATION] }
+        emittedBy:
+          type: [string, "null"]
+          enum: [FINSIM, SOURCE, DESTINATION, null]
+          description: Who gave the reason code, null while there is none.
         pendingAction:
           type: string
           enum: [NONE, RETRY_CREDIT, REVERSE_DEBIT, QUERY_DISPENSE, COMPENSATE_UNFULFILLED]
@@ -1391,6 +1397,7 @@ components:
         stage: { type: string, examples: [debit_source] }
         outcome: { type: string, enum: [PASSED, FAILED, UNKNOWN] }
         at: { type: string, format: date-time }
+        details: { type: [string, "null"], description: What went wrong or was decided at this stage. }
 
     Trace:
       type: object
@@ -1513,11 +1520,11 @@ components:
         pendingAction: { type: string, enum: [NONE, RETRY_CREDIT, REVERSE_DEBIT, QUERY_DISPENSE, COMPENSATE_UNFULFILLED] }
         needsManualReview: { type: boolean }
         requestedAmount: { type: string }
-        dispensedAmount: { type: string }
-        unfulfilledAmount: { type: string }
+        dispensedAmount: { type: [string, "null"] }
+        unfulfilledAmount: { type: [string, "null"] }
         currency: { type: string }
         hardwareState: { type: string }
-        reasonCode: { type: string }
+        reasonCode: { type: [string, "null"] }
         adjustmentTransactionId: { type: string }
         adjustmentIdempotencyKey: { type: string }
         conflictingEventDetected: { type: boolean }
@@ -1709,11 +1716,11 @@ components:
             Machine-readable API error code for an HTTP 4xx/5xx response. A transfer that is
             rejected during orchestration is not an Error: it is returned as a Transfer with
             state REJECTED and a reasonCode.
-          examples: [INVALID_REQUEST, MISSING_IDEMPOTENCY_KEY, IDEMPOTENCY_CONFLICT, RECONCILIATION_REQUIRED, TRANSFER_NOT_RESOLVABLE, NOT_FOUND, NETWORK_NOT_FOUND, INVALID_INSTITUTION, INSTITUTION_NOT_FOUND, INSTITUTION_ALREADY_EXISTS, NETWORK_ALREADY_EXISTS, NOT_A_MEMBER, INSTITUTION_SUSPENDED, ADMIN_DISABLED, CAPABILITY_NOT_SUPPORTED, SIMULATION_CONTROL_DISABLED, SIMULATION_BUSY, SNAPSHOT_NOT_FOUND, SNAPSHOT_INCOMPATIBLE, SNAPSHOT_INTEGRITY_FAILED, SIMULATION_RESTORE_FAILED, AUTHORIZATION_ALREADY_TERMINAL, AUTHORIZATION_EXPIRED, OVER_CAPTURE_NOT_ALLOWED, INSUFFICIENT_AVAILABLE_BALANCE]
+          examples: [INVALID_REQUEST, MISSING_IDEMPOTENCY_KEY, IDEMPOTENCY_CONFLICT, RECONCILIATION_REQUIRED, TRANSFER_NOT_RESOLVABLE, NOT_FOUND, NETWORK_NOT_FOUND, INVALID_INSTITUTION, INSTITUTION_NOT_FOUND, INSTITUTION_ALREADY_EXISTS, NETWORK_ALREADY_EXISTS, NOT_A_MEMBER, INSTITUTION_SUSPENDED, ADMIN_DISABLED, CAPABILITY_NOT_SUPPORTED, SIMULATION_CONTROL_DISABLED, SIMULATION_BUSY, SNAPSHOT_NOT_FOUND, SNAPSHOT_INCOMPATIBLE, SNAPSHOT_INTEGRITY_FAILED, SIMULATION_RESTORE_FAILED, INTERNAL_ERROR, AUTHORIZATION_ALREADY_TERMINAL, AUTHORIZATION_EXPIRED, OVER_CAPTURE_NOT_ALLOWED, INSUFFICIENT_AVAILABLE_BALANCE]
         message: { type: string }
-        stage: { type: string }
-        emittedBy: { type: string, enum: [FINSIM, SOURCE, DESTINATION] }
-        traceId: { type: string }
+        stage: { type: [string, "null"] }
+        emittedBy: { type: [string, "null"], enum: [FINSIM, SOURCE, DESTINATION, null] }
+        traceId: { type: [string, "null"] }
         transferId: { type: string, description: Capture transfer requiring reconciliation. }
 
     NetworkDirectory:
@@ -1755,6 +1762,9 @@ components:
     AdvanceClockRequest:
       type: object
       description: Mutually exclusive advance specification; supply exactly one of advanceBy or advanceTo.
+      oneOf:
+        - required: [advanceBy]
+        - required: [advanceTo]
       properties:
         advanceBy: { type: string, description: Strictly positive ISO-8601 duration (e.g. "PT24H")., examples: ["PT24H"] }
         advanceTo: { type: string, format: date-time, description: Target ISO-8601 timestamp (>= virtualNow)., examples: ["2026-01-02T00:00:00Z"] }

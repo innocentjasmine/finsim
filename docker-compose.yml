@@ -152,6 +152,8 @@ services:
     container_name: finsim-web
     ports:
       - "3000:80"
+    environment:
+      FINSIM_API_UPSTREAM: finsim-api:8080
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/healthz >/dev/null || exit 1"]
       interval: 10s

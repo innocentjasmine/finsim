@@ -6,6 +6,19 @@
         respond "UP" 200
     }
 
+    # Without a proxy the fallback below would answer API calls with index.html and a 200.
+    @api path /api/* /actuator/health*
+    handle @api {
+        @noUpstream expression `{env.FINSIM_API_UPSTREAM} == ""`
+        handle @noUpstream {
+            header Content-Type application/json
+            respond `{"code":"LIVE_API_NOT_CONFIGURED","message":"This web server has no FinSim API behind it. Set FINSIM_API_UPSTREAM on its container, or set the Live API Base URL."}` 502
+        }
+        handle {
+            reverse_proxy {env.FINSIM_API_UPSTREAM}
+        }
+    }
+
     @immutableAssets {
         path /assets/*
         file {path}
@@ -13,7 +26,7 @@
     header @immutableAssets Cache-Control "public, max-age=31536000, immutable"
 
     @noCacheHtml {
-        not path /assets/* /favicon.svg
+        not path /assets/* /favicon.svg /api/* /actuator/health*
     }
     header @noCacheHtml Cache-Control "public, max-age=0, must-revalidate"
 

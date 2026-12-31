@@ -83,7 +83,7 @@ def wait_for_topology_ready(page):
     """Wait for all three nodes to be visible and both SVG edge paths to have nonzero length."""
     page.wait_for_function(
         """() => {
-            const requiredIds = ['bank-a', 'bank-b', 'finsim-hub'];
+            const requiredIds = ['bank:bank-a', 'bank:bank-b', 'hub'];
             const nodesOk = requiredIds.every(id => {
                 const node = document.querySelector(`.react-flow__node[data-id="${id}"]`);
                 if (!node) return false;
@@ -152,6 +152,7 @@ def check_motion(browser, preference, iteration=1):
         wait_for_topology_ready(page)
 
         page.get_by_role("button", name="Timeout → UNKNOWN ($50)").click()
+        page.get_by_role("button", name="Run Preset").click()
         expect(
             page.get_by_text("Outcome uncertain — retries blocked (409 RECONCILIATION_REQUIRED)")
         ).to_be_visible()

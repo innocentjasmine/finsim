@@ -87,9 +87,11 @@ npm --prefix web run test -- src/mocks/demoEngine.test.ts src/features/workbench
 
 Run `bash scripts/payment-load.sh smoke` for the opt-in transfer, recovery and capture checks. See the [local payment load guide](docs/architecture/payment-load.md) for PostgreSQL 17 prerequisites, baseline results and the full measurement profile.
 
+Run `bash scripts/payment-load.sh smoke faults` with the same prerequisites for the [fault-rule query and retry profile](docs/architecture/fault-load.md).
+
 ### Documentation and website changes
 
-For an endpoint change, update the [OpenAPI contract](contract/finsim-v1.openapi.yaml) and [API catalogue](docs/api-catalogue.md) together. Mark proposed routes separately. For a new feature, identify which of HTTP, CLI, Cockpit Live and Demo actually support it in the [roadmap](site/src/app/roadmap/page.tsx). Keep Demo, sample bank and offline opening balances distinct in the [quickstart](docs/quickstart.md).
+For an endpoint change, update the [OpenAPI contract](contract/finsim-v1.openapi.yaml) and [API catalogue](docs/api-catalogue.md) together. `ResponseContractTests` checks real responses against the contract and against [the captured ones](contract/fixtures/api-responses.json) that the Cockpit's types are compiled with. When a body changes on purpose, copy over the file that the failed test names. Mark proposed routes separately. For a new feature, identify which of HTTP, CLI, Cockpit Live and Demo actually support it in the [roadmap](site/src/app/roadmap/page.tsx). Keep Demo, sample bank and offline opening balances distinct in the [quickstart](docs/quickstart.md).
 
 Whenever you add a new document or ADR under `docs/`, add it to [docs/README.md](docs/README.md) in the same PR (enforced by `scripts/check-docs.py`). Follow the [site verification steps](site/README.md#verification) to build the static export and run `python scripts/check-docs.py`. Include the checks you ran in the PR. For known differences between modes, link the relevant [Milestone 2 issue](https://github.com/mhnuk2007/finsim/issues/300) from [known limitations](docs/known-limitations.md).
 

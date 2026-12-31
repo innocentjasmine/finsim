@@ -10,16 +10,11 @@ export function generateIdempotencyKey(prefix = "tx"): string {
   return `${prefix}-${Date.now().toString(36)}-${rand}`;
 }
 
+/** The UTC time of day of an instant (`10:00:00.250Z`), whatever the zone of the browser. */
 export function formatTimestamp(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleTimeString(undefined, {
-    hour12: false,
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    fractionalSecondDigits: 3,
-  });
+  return d.toISOString().split("T")[1];
 }
 
 const DECIMAL_AMOUNT_REGEX = /^(-?)(\d+)(?:\.(\d+))?$/;

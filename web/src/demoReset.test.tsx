@@ -73,8 +73,12 @@ describe("Demo reset (#354)", () => {
   });
 
   it("stops a preset whose fault rule was still queued", async () => {
+    const addFault = vi.spyOn(demoEngine, "addFault");
     fireEvent.click(button(/Timeout → UNKNOWN/));
-    await wait(45);
+    fireEvent.click(button("Run Preset"));
+    // The rules are read first, which takes 90 ms.
+    await wait(135);
+    expect(addFault).not.toHaveBeenCalled();
     fireEvent.click(button("Reset"));
     await wait(1_000);
 

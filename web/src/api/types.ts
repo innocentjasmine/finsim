@@ -14,7 +14,12 @@ export type TransferState =
   | "REJECTED"
   | "UNKNOWN";
 
-export type PendingAction = "NONE" | "RETRY_CREDIT" | "REVERSE_DEBIT";
+export type PendingAction =
+  | "NONE"
+  | "RETRY_CREDIT"
+  | "REVERSE_DEBIT"
+  | "QUERY_DISPENSE"
+  | "COMPENSATE_UNFULFILLED";
 
 export type FaultType = "DELAY" | "TIMEOUT" | "DUPLICATE_DELIVERY";
 
@@ -25,13 +30,16 @@ export type FaultStage =
   | "CREDIT_DESTINATION"
   | "RESOLVE_CREDIT"
   | "REVERSAL"
-  | "RESOLVE_REVERSAL";
+  | "RESOLVE_REVERSAL"
+  | "ATM_DISPENSE"
+  | "QUERY_DISPENSE"
+  | "COMPENSATE_UNFULFILLED";
 
 export type FaultBehavior = "BEFORE_PROCESSING" | "RESPONSE_LOST_AFTER_PROCESSING";
 
-export type Capability = "ACCOUNT_DEBIT" | "ACCOUNT_CREDIT" | "STATUS_QUERY";
+export type Capability = "ACCOUNT_DEBIT" | "ACCOUNT_CREDIT" | "STATUS_QUERY" | "CASH_DISPENSE";
 
-export type InstitutionType = "BANK" | "MERCHANT" | "PAYMENT_GATEWAY" | "CUSTOM";
+export type InstitutionType = "BANK" | "MERCHANT" | "PAYMENT_GATEWAY" | "ATM" | "CUSTOM";
 
 export type InstitutionStatus = "ACTIVE" | "SUSPENDED";
 
@@ -67,9 +75,9 @@ export interface StageEntryDto {
 }
 
 export interface TransferResponse {
-  networkId?: string;
-  createdAt?: string;
-  updatedAt?: string;
+  networkId: string;
+  createdAt: string;
+  updatedAt: string;
   transactionId: string;
   state: TransferState;
   currentStage: string;
@@ -107,7 +115,7 @@ export interface TraceEventDto {
   at: string;
   virtualAt?: string;
   kind: TraceEventKind;
-  stage: string;
+  stage?: string;
   target?: string;
   request?: unknown;
   response?: unknown;
@@ -125,9 +133,9 @@ export interface TraceResponse {
 export interface ErrorResponse {
   code: string;
   message: string;
-  stage?: string;
-  emittedBy?: string;
-  traceId?: string;
+  stage?: string | null;
+  emittedBy?: string | null;
+  traceId?: string | null;
 }
 
 export interface FaultRuleDto {
@@ -188,10 +196,10 @@ export interface VirtualClockState {
   controlEnabled: boolean;
 }
 
-export interface AdvanceClockRequest {
-  advanceBy?: string;
-  advanceTo?: string;
-}
+/** Exactly one of the two, as the API requires. */
+export type AdvanceClockRequest =
+  | { advanceBy: string; advanceTo?: never }
+  | { advanceTo: string; advanceBy?: never };
 
 export interface AdvanceClockResponse {
   previousVirtualTime: string;

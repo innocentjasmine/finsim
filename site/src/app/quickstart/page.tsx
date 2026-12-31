@@ -3,7 +3,9 @@ import Link from "next/link";
 import { CopyCode } from "@/components/CopyCode";
 import { createPageMetadata } from "@/lib/metadata";
 import { DEMO_HREF, IS_EXTERNAL_COCKPIT, REPO_BLOB } from "@/lib/site-config";
-import { faultCommand, resolveCommands, scenarioCommand, transferCommand } from "@/lib/tutorial";
+import {
+  balanceCommands, faultCommand, resolveCommands, scenarioCommand, transferCommand,
+} from "@/lib/tutorial";
 
 export const metadata: Metadata = createPageMetadata({
   title: "Quickstart Guide",
@@ -50,8 +52,8 @@ export default function QuickstartPage() {
             Open Demo Mode →
           </a>
           <ol className="list-decimal pl-6 space-y-2">
-            <li>Check that the header says Demo Mode. Start in a fresh tab with no custom rules. Presets can clear existing rules.</li>
-            <li>Choose <strong>Lost Ack After Processing ($50)</strong> once. It sends immediately. Look for UNKNOWN in the transfer details.</li>
+            <li>Check that the header says Demo Mode. Start in a fresh tab with no custom rules. A preset does not run while another rule targets bank-a or bank-b.</li>
+            <li>Choose <strong>Lost Ack After Processing ($50)</strong>, read what it will do and choose <strong>Run Preset</strong> once. Look for UNKNOWN in the transfer details.</li>
             <li>Check the balances. ACC-1 at bank-a moves from $1,000 to $950. ACC-2 at bank-b moves from $500 to $550.</li>
             <li>Choose <strong>Resolve Transfer</strong>. The trace confirms the existing credit. The state becomes COMPLETED and the recipient still has $550.</li>
           </ol>
@@ -95,8 +97,15 @@ export default function QuickstartPage() {
           <h3 className="font-semibold">Both shells</h3>
           <CopyCode code={resolveCommands} />
           <p>Look for the status lookup and COMPLETED. On freshly started Java banks, the sender moves from $1,000 to $950 and the recipient from $100 to $150. Check both directly.</p>
-          <CopyCode code={"curl http://localhost:9001/sample/accounts\ncurl http://localhost:9002/sample/accounts"} />
-          <p>The rule expires after one match. If the result stays UNKNOWN, inspect the <Link href="/docs/unknown-reconciliation" className={link}>decision table</Link> before retrying. Stop the local stack with <code>docker compose down</code>. This keeps the database volume. The sample banks hold balances in memory.</p>
+          <CopyCode code={balanceCommands} />
+          <p>The rule expires after one match. If the result stays UNKNOWN, inspect the <Link href="/docs/unknown-reconciliation" className={link}>decision table</Link> before retrying.</p>
+          <h3 className="font-semibold">Send the same payment again</h3>
+          <p>Repeat the transfer command with its key. FinSim finds the first payment and returns the same transactionId, now COMPLETED. The banks are not called. The balances stay at $950 and $150. A transfer that is still UNKNOWN refuses its key with <code>409 RECONCILIATION_REQUIRED</code>.</p>
+          <CopyCode code={`${transferCommand}\n${balanceCommands}`} />
+          <h3 className="font-semibold">Reset for another run</h3>
+          <p>The key belongs to the first payment, so start another run from an empty stack. This deletes the local FinSim database and every payment in it. The sample banks hold balances in memory and return to $1,000 and $100.</p>
+          <CopyCode code={`docker compose down --volumes\ndocker compose up -d --wait\n${balanceCommands}`} />
+          <p>To stop the stack and keep the database, use <code>docker compose down</code>.</p>
           <p>Continue with the <Link className={link} href="/docs/fault-injection">fault guide</Link>, <Link className={link} href="/docs/contract">participant contract</Link> or <a className={link} href={`${REPO_BLOB}/docs/quickstart.md`}>full setup and troubleshooting guide</a>.</p>
         </section>
       </div>

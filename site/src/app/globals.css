@@ -12,10 +12,10 @@
   --border: #d5dad3;
   --border-strong: #b6bfb4;
 
-  --accent: #e04f16;
-  --accent-hover: #c6410d;
+  --accent: #b93c0c;
+  --accent-hover: #a8380c;
   --accent-ink: #ffffff;
-  --accent-soft: rgba(224, 79, 22, 0.1);
+  --accent-soft: rgba(185, 60, 12, 0.1);
   --emerald: #0f766e;
   --amber: #b45309;
   --rose: #be123c;
@@ -60,7 +60,8 @@ html.dark {
   }
 
   a:focus-visible,
-  button:focus-visible {
+  button:focus-visible,
+  [role="tabpanel"]:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
   }

@@ -14,18 +14,19 @@ import {
   Terminal,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useFinSimApi } from "@/api/FinSimApiContext";
 import type {
   ConnectionMode,
   StageEntryDto,
   TraceEventDto,
-  TraceResponse,
   TransferResponse,
   TransferState,
 } from "@/api/types";
+import { formatElapsed, formatVirtualTimestampCompact } from "@/components/clock/virtualClockUtils";
 import { StateBadge } from "@/components/shared/StateBadge";
 import { useToast } from "@/components/shared/Toast";
+import type { TraceQuery } from "@/features/traces/useTransferTrace";
 import { buildTraceCliCommand, cn, formatMoney, formatTimestamp } from "@/lib/utils";
 
 function StateLifecycleStepper({
@@ -84,11 +85,11 @@ function StateLifecycleStepper({
               className={cn(
                 "inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-mono text-[11px] font-medium transition motion-reduce:transition-none",
                 status === "completed" &&
-                  "border border-emerald-500/20 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
+                  "border border-emerald-500/20 bg-emerald-500/10 text-emerald-800 dark:text-emerald-400",
                 status === "current" &&
-                  "border border-sky-500/30 bg-sky-500/15 text-sky-700 ring-1 ring-sky-500/30 dark:text-sky-300",
+                  "border border-sky-500/30 bg-sky-500/15 text-sky-800 ring-1 ring-sky-500/30 dark:text-sky-300",
                 status === "upcoming" &&
-                  "border border-transparent bg-slate-100 text-slate-400 dark:bg-slate-900 dark:text-slate-600",
+                  "border border-transparent bg-slate-100 text-slate-600 dark:bg-slate-900 dark:text-slate-400",
               )}
             >
               {status === "completed" && <Check className="h-3 w-3" />}
@@ -105,7 +106,7 @@ function StateLifecycleStepper({
       {traversedUnknown && (
         <div className="flex items-center gap-1.5">
           <span
-            className="inline-flex items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 font-mono text-[11px] font-medium text-amber-700 dark:text-amber-300"
+            className="inline-flex items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 font-mono text-[11px] font-medium text-amber-800 dark:text-amber-300"
             title="Transfer paused in UNKNOWN for ADR 0001 reconciliation before settling"
           >
             <AlertTriangle className="h-3 w-3" />
@@ -120,13 +121,13 @@ function StateLifecycleStepper({
         className={cn(
           "inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-mono text-[11px] font-semibold transition motion-reduce:transition-none",
           terminalState === "COMPLETED" &&
-            "border border-emerald-500/40 bg-emerald-500/15 text-emerald-700 ring-1 ring-emerald-500/20 dark:text-emerald-300",
+            "border border-emerald-500/40 bg-emerald-500/15 text-emerald-800 ring-1 ring-emerald-500/20 dark:text-emerald-300",
           terminalState === "UNKNOWN" &&
-            "border border-amber-500/40 bg-amber-500/15 text-amber-700 ring-1 ring-amber-500/20 dark:text-amber-300",
+            "border border-amber-500/40 bg-amber-500/15 text-amber-800 ring-1 ring-amber-500/20 dark:text-amber-300",
           terminalState === "REJECTED" &&
-            "border border-rose-500/40 bg-rose-500/15 text-rose-700 ring-1 ring-rose-500/20 dark:text-rose-300",
+            "border border-rose-500/40 bg-rose-500/15 text-rose-800 ring-1 ring-rose-500/20 dark:text-rose-300",
           terminalState === "TERMINAL" &&
-            "border border-transparent bg-slate-100 text-slate-400 dark:bg-slate-900 dark:text-slate-600",
+            "border border-transparent bg-slate-100 text-slate-600 dark:bg-slate-900 dark:text-slate-400",
         )}
       >
         {terminalState === "COMPLETED" && <Check className="h-3 w-3" />}
@@ -138,10 +139,29 @@ function StateLifecycleStepper({
   );
 }
 
+/**
+ * How long an UNKNOWN transfer waited before each event for its next resolution step, in ms. Such a
+ * wait is no work of a participant. The gaps inside a run stay below the shortest wait counted here.
+ */
+export function waitsInUnknown(events: TraceEventDto[], simulated: boolean): number[] {
+  let unknown = false;
+  return events.map((event, idx) => {
+    let wait = 0;
+    if (unknown && (event.kind === "STAGE" || event.kind === "TIME_ADVANCED")) {
+      const previous = events[idx - 1];
+      // The server stamps a call when it starts, the Demo engine when it ends.
+      const callMs = simulated ? 0 : (previous.durationMs ?? 0);
+      wait = new Date(event.at).getTime() - new Date(previous.at).getTime() - callMs;
+    }
+    if (event.kind === "STATE_CHANGE") unknown = event.toState === "UNKNOWN";
+    return wait >= 100 ? wait : 0;
+  });
+}
+
 interface TraceWaterfallProps {
   mode: ConnectionMode;
   transfer: TransferResponse;
-  trace?: TraceResponse;
+  traceQuery: TraceQuery;
   onResolve?: (transactionId: string) => void;
   resolving?: boolean;
 }
@@ -149,7 +169,7 @@ interface TraceWaterfallProps {
 export function TraceWaterfall({
   mode: propMode,
   transfer,
-  trace,
+  traceQuery,
   onResolve,
   resolving,
 }: TraceWaterfallProps) {
@@ -172,7 +192,12 @@ export function TraceWaterfall({
     };
   }, []);
 
+  // The Demo engine adds simulated latencies to the wall clock.
+  const simulated = mode === "demo";
+  const trace = traceQuery.data;
   const events = trace?.events ?? [];
+  const waits = waitsInUnknown(events, simulated);
+  let waited = 0;
   const maxDuration = Math.max(1, ...events.map((e) => e.durationMs ?? 0));
 
   const firstEventTimestamp = useMemo(() => {
@@ -280,7 +305,7 @@ export function TraceWaterfall({
             </span>
             <StateBadge state={transfer.state} />
             {transfer.reasonCode && (
-              <span className="rounded bg-rose-500/10 px-2 py-0.5 font-mono text-xs text-rose-600 dark:text-rose-300">
+              <span className="rounded bg-rose-500/10 px-2 py-0.5 font-mono text-xs text-rose-800 dark:text-rose-300">
                 {transfer.reasonCode}
                 {transfer.emittedBy ? ` (${transfer.emittedBy})` : ""}
               </span>
@@ -355,7 +380,7 @@ export function TraceWaterfall({
               <p className="font-semibold text-amber-800 dark:text-amber-200">
                 Outcome uncertain — retries blocked (409 RECONCILIATION_REQUIRED)
               </p>
-              <p className="text-amber-700 dark:text-amber-300/90">
+              <p className="text-amber-800 dark:text-amber-300/90">
                 Pending action:{" "}
                 <span className="font-mono font-semibold">
                   {transfer.pendingAction}
@@ -382,14 +407,19 @@ export function TraceWaterfall({
       <div className="space-y-1.5">
         <div className="flex items-center justify-between text-[11px] font-medium uppercase tracking-wider text-slate-600 dark:text-slate-400">
           <div className="flex flex-wrap items-center gap-2">
-            <span>Execution Trace ({events.length} events)</span>
+            <span>Execution Trace{trace && ` (${events.length} events)`}</span>
+            {trace && traceQuery.isFetching && (
+              <span role="status" className="normal-case tracking-normal">
+                Refreshing…
+              </span>
+            )}
             {hasVirtualClocks && (
               <span
                 className="inline-flex items-center gap-1 rounded border border-indigo-500/30 bg-indigo-500/10 px-1.5 py-0.5 font-mono text-[10px] font-medium normal-case tracking-normal text-indigo-600 dark:text-indigo-300"
-                title="Events include both Wall Clock (at) and deterministic Virtual Clock (virtualAt) timestamps"
+                title={`Events include both ${simulated ? "simulated time" : "Wall Clock"} (at) and deterministic Virtual Clock (virtualAt) timestamps`}
               >
                 <Clock className="h-3 w-3" />
-                Two-Clocks (Wall + Virtual)
+                Two-Clocks ({simulated ? "Simulated" : "Wall"} + Virtual)
               </span>
             )}
             {expandableIndices.length > 0 && (
@@ -406,27 +436,70 @@ export function TraceWaterfall({
           <span>Latency</span>
         </div>
 
-        {events.length === 0 ? (
+        {traceQuery.error && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 font-mono text-xs text-amber-800 dark:text-amber-300"
+          >
+            <span>
+              Could not fetch trace for {transfer.transactionId}: {traceQuery.error.message}
+              {trace && " The events below may be out of date."}
+            </span>
+            <button
+              type="button"
+              disabled={traceQuery.isFetching}
+              onClick={() => void traceQuery.refetch()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 px-2.5 py-1 font-sans font-semibold hover:bg-amber-500/10 disabled:opacity-50"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              Retry
+            </button>
+          </div>
+        )}
+
+        {!trace ? (
+          traceQuery.isPending && (
+            <p
+              role="status"
+              className="rounded-lg border border-dashed border-slate-300 p-4 text-center text-xs text-slate-600 dark:border-slate-700 dark:text-slate-400"
+            >
+              {traceQuery.failureCount + traceQuery.errorUpdateCount > 0
+                ? "Could not fetch the trace yet, retrying…"
+                : "Loading trace…"}
+            </p>
+          )
+        ) : events.length === 0 ? (
           <p className="rounded-lg border border-dashed border-slate-300 p-4 text-center text-xs text-slate-600 dark:border-slate-700 dark:text-slate-400">
             No trace events recorded yet.
           </p>
         ) : (
           <div className="divide-y divide-slate-100 rounded-lg border border-slate-200 dark:divide-slate-800/80 dark:border-slate-800">
             {events.map((ev, idx) => {
+              const wait = waits[idx];
+              waited += wait;
               const elapsedMs =
                 firstEventTimestamp > 0
-                  ? Math.max(0, new Date(ev.at).getTime() - firstEventTimestamp)
+                  ? Math.max(0, new Date(ev.at).getTime() - firstEventTimestamp - waited)
                   : 0;
 
               return (
-                <TraceRow
-                  key={`${ev.at}-${idx}`}
-                  event={ev}
-                  elapsedMs={elapsedMs}
-                  maxDuration={maxDuration}
-                  expanded={expandedIndices.has(idx)}
-                  onToggle={() => handleToggleRow(idx)}
-                />
+                <Fragment key={`${ev.at}-${idx}`}>
+                  {wait > 0 && (
+                    <p className="flex items-center gap-1.5 bg-amber-500/5 px-3 py-1.5 text-[11px] text-amber-800 dark:text-amber-300">
+                      <Clock className="h-3.5 w-3.5 shrink-0" />
+                      Waited {formatElapsed(wait) ?? `${wait}ms`} in UNKNOWN before the next step (not
+                      participant latency)
+                    </p>
+                  )}
+                  <TraceRow
+                    event={ev}
+                    elapsedMs={elapsedMs}
+                    simulated={simulated}
+                    maxDuration={maxDuration}
+                    expanded={expandedIndices.has(idx)}
+                    onToggle={() => handleToggleRow(idx)}
+                  />
+                </Fragment>
               );
             })}
           </div>
@@ -470,12 +543,14 @@ export function formatTimeAdvancedLabel(event: TraceEventDto): string {
 function TraceRow({
   event,
   elapsedMs,
+  simulated,
   maxDuration,
   expanded,
   onToggle,
 }: {
   event: TraceEventDto;
   elapsedMs: number;
+  simulated: boolean;
   maxDuration: number;
   expanded: boolean;
   onToggle: () => void;
@@ -493,28 +568,31 @@ function TraceRow({
         disabled={!hasPayload}
         onClick={onToggle}
         className={cn(
-          "grid w-full grid-cols-1 gap-1.5 px-3 py-2 text-left transition motion-reduce:transition-none sm:grid-cols-[132px_138px_1fr_110px] sm:items-center sm:gap-2",
+          "grid w-full grid-cols-1 gap-1.5 px-3 py-2 text-left transition motion-reduce:transition-none sm:grid-cols-[148px_138px_1fr_110px] sm:items-center sm:gap-2",
           hasPayload && "hover:bg-slate-50 dark:hover:bg-slate-800/60",
           event.kind === "FAULT_INJECTED" && "bg-rose-500/5",
           isTimeAdvanced && "border-y border-indigo-500/20 bg-indigo-500/5",
         )}
       >
         <div className="flex flex-wrap items-baseline gap-x-2 sm:flex-col sm:gap-x-0 text-left">
-          <span className="font-mono text-[11px] font-semibold tabular-nums text-slate-700 dark:text-slate-300">
+          <span
+            className="font-mono text-[11px] font-semibold tabular-nums text-slate-700 dark:text-slate-300"
+            title="Time since the first event, without the waits in UNKNOWN"
+          >
             +{elapsedMs}ms
           </span>
           <span
             className="font-mono text-[9px] tabular-nums text-slate-600 dark:text-slate-400"
-            title={`Wall Clock: ${event.at}`}
+            title={`${simulated ? "Simulated time" : "Wall Clock"}: ${event.at}`}
           >
-            W {formatTimestamp(event.at)}
+            {simulated ? "S" : "W"} {formatTimestamp(event.at)}
           </span>
           {event.virtualAt && (
             <span
               className="font-mono text-[9px] tabular-nums text-indigo-600 dark:text-indigo-400"
               title={`Virtual Clock: ${event.virtualAt}`}
             >
-              V {formatTimestamp(event.virtualAt)}
+              V {formatVirtualTimestampCompact(event.virtualAt)}
             </span>
           )}
         </div>
@@ -531,9 +609,9 @@ function TraceRow({
           )}
           <span
             className={cn(
-              event.kind === "FAULT_INJECTED" && "text-rose-500",
-              event.kind === "OUTBOUND_CALL" && "text-sky-500",
-              event.kind === "STATE_CHANGE" && "text-emerald-500",
+              event.kind === "FAULT_INJECTED" && "text-rose-700 dark:text-rose-500",
+              event.kind === "OUTBOUND_CALL" && "text-sky-700 dark:text-sky-500",
+              event.kind === "STATE_CHANGE" && "text-emerald-700 dark:text-emerald-500",
               event.kind === "STAGE" && "text-slate-500 dark:text-slate-400",
               isTimeAdvanced && "text-indigo-600 dark:text-indigo-400",
             )}
@@ -545,19 +623,20 @@ function TraceRow({
         <span className="truncate font-mono text-[11px] text-slate-700 dark:text-slate-200">
           {event.kind === "STATE_CHANGE" && (
             <span>
-              {event.stage}: {event.fromState ?? "INIT"} →{" "}
+              {event.stage && `${event.stage}: `}
+              {event.fromState ?? "INIT"} →{" "}
               <strong>{event.toState}</strong>
             </span>
           )}
           {event.kind === "FAULT_INJECTED" && (
-            <span className="inline-flex items-center gap-1 text-rose-500">
+            <span className="inline-flex items-center gap-1 text-rose-700 dark:text-rose-500">
               <ShieldAlert className="h-3.5 w-3.5" />
               {event.target} ({event.faultId})
             </span>
           )}
           {event.kind === "OUTBOUND_CALL" && (
             <span>
-              {event.stage} → <strong>{event.target}</strong>
+              {event.stage && `${event.stage} `}→ <strong>{event.target}</strong>
             </span>
           )}
           {event.kind === "STAGE" && <span>{event.stage}</span>}

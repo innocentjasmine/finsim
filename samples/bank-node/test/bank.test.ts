@@ -13,6 +13,35 @@ describe("Bank ledger", () => {
     expect(bank.apply("credit-001", leg("c", "CREDIT", "0.25", { accountReference: "ACC-2" })).status).toBe(201);
   });
 
+  it("keeps every decimal of the largest amounts, through duplicates and the way back", () => {
+    const bank = new Bank();
+    const steps: Array<["CREDIT" | "DEBIT", string, string]> = [
+      ["CREDIT", "10000000000000.00000001", "10000000000250.00000001"],
+      ["CREDIT", "0.00000001", "10000000000250.00000002"],
+      ["CREDIT", "89999999999749.99999997", "99999999999999.99999999"],
+      ["DEBIT", "89999999999749.99999997", "10000000000250.00000002"],
+      ["DEBIT", "0.00000001", "10000000000250.00000001"],
+      ["DEBIT", "10000000000000.00000001", "250.00000000"],
+    ];
+    steps.forEach(([direction, amount, balance], step) => {
+      const request = leg(`step-${step}`, direction, amount, { accountReference: "ACC-2" });
+      expect(bank.apply(`boundary-${step}`, request).status).toBe(201);
+      expect(bank.balanceOf("ACC-2")?.toFixed(8)).toBe(balance);
+      expect(bank.apply(`boundary-${step}`, request).status).toBe(200);
+      expect(bank.balanceOf("ACC-2")?.toFixed(8)).toBe(balance);
+    });
+  });
+
+  it("refuses an amount or a balance of more than 14 whole digits and changes nothing", () => {
+    const bank = new Bank();
+    const credit = (step: string, amount: string) => bank.apply(`limit-${step}`, leg(step, "CREDIT", amount, { accountReference: "ACC-2" }));
+    expect(credit("amount", "100000000000000")).toMatchObject({ status: 400, body: { code: "INVALID_REQUEST" } });
+    expect(bank.status("amount", "CREDIT")).toBeUndefined();
+    expect(credit("balance", "99999999999750")).toMatchObject({ status: 422, body: { code: "AM02" } });
+    expect(bank.status("balance", "CREDIT")).toMatchObject({ status: "REJECTED", reasonCode: "AM02" });
+    expect(bank.balanceOf("ACC-2")?.toFixed(8)).toBe("250.00000000");
+  });
+
   it("rejects business errors and remembers them", () => {
     const bank = new Bank();
     const rejected = bank.apply("funds-001", leg("funds", "DEBIT", "999999999.00"));

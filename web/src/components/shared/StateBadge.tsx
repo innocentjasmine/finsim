@@ -3,15 +3,15 @@ import { cn } from "@/lib/utils";
 
 const STATE_STYLES: Record<TransferState, string> = {
   COMPLETED:
-    "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30",
+    "bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 border-emerald-500/30",
   UNKNOWN:
-    "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/40",
+    "bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/40",
   REJECTED:
-    "bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30",
+    "bg-rose-500/15 text-rose-800 dark:text-rose-300 border-rose-500/30",
   IN_PROGRESS:
-    "bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/30",
+    "bg-sky-500/15 text-sky-800 dark:text-sky-300 border-sky-500/30",
   ACCEPTED:
-    "bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/30",
+    "bg-sky-500/15 text-sky-800 dark:text-sky-300 border-sky-500/30",
   CREATED:
     "bg-slate-500/15 text-slate-700 dark:text-slate-300 border-slate-500/30",
 };
@@ -47,8 +47,8 @@ export function StateBadge({
 }
 
 const FAULT_STYLES: Record<FaultType, string> = {
-  TIMEOUT: "bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30",
-  DELAY: "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30",
+  TIMEOUT: "bg-rose-500/15 text-rose-800 dark:text-rose-300 border-rose-500/30",
+  DELAY: "bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/30",
   DUPLICATE_DELIVERY:
     "bg-violet-500/15 text-violet-700 dark:text-violet-300 border-violet-500/30",
 };
@@ -85,7 +85,7 @@ export function FaultBadge({
 
 export function SyntheticBadge() {
   return (
-    <span className="inline-flex items-center rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[11px] font-medium tracking-wider text-emerald-700 dark:text-emerald-300">
+    <span className="inline-flex items-center rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[11px] font-medium tracking-wider text-emerald-800 dark:text-emerald-300">
       SYNTHETIC
     </span>
   );

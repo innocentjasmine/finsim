@@ -11,12 +11,13 @@
 - **Simulation Snapshot, Restore & Reset Engine (`#32`, `V10`):** Named SHA-256 checksummed snapshots, quiescence-gated restore/reset (`/api/v1/simulations/snapshots`, `restore`, `reset`, `status`), and `simulation_run_id` isolation without restarting JVMs or PostgreSQL.
 - **Card Authorization Lifecycle (`#204`, `V11`):** Platform-managed `/api/v1/authorizations` (`authorize`, partial/full `capture` with single `HOLD_CAPTURE` entry, `void`, and `VirtualClock` expiry) integrated with `#32` snapshots and `UNKNOWN` capture reconciliation.
 - **Paginated Transfer History (`#170`, `V12`):** Run-scoped `GET /api/v1/transfers` returning `TransferPage` / `TransferSummary` with `networkId`, `createdAt`, and `updatedAt`, paired with server-backed pagination in Cockpit Traces and the `finsim transfers` CLI (`#482`).
-- **Database-Enforced Invariants & Durable Recovery (`V14`–`V16`):** Commit-time journal run/currency consistency, entry sealing, and ATM cash conservation (`V14`); durable capture settlement ownership across boots (`V15`); and interrupted simulation-run tracking across restore/reset (`V16`).
-- **Simulation Cockpit (`/cockpit/`):** Zero-setup Demo Mode and Live API mode UI for topology control, fault injection, Virtual Clock time jumps, and Two-Clocks execution traces.
+- **Database-Enforced Invariants & Durable Recovery (`V14`–`V17`):** Commit-time journal run/currency consistency, entry sealing, and ATM cash conservation (`V14`); durable capture settlement ownership across boots (`V15`); interrupted simulation-run tracking across restore/reset (`V16`); and deterministic overlapping fault-rule precedence (`V17`, `#492`).
+- **Contract Alignment & Reproducibility:** OpenAPI 3.1 nullability, Spring error envelopes, and strict TypeScript fixture checks (`#534`); exact 48-bit Java PRNG snapshot v2 restore (`#488`); scoped ledger posting locks (`#512`); batched registry reads (`#513`); populated PostgreSQL `V8`/`V12` upgrade tests (`#515`); source-only Java Docker builds (`#519`); and end-to-end Quickstart replay/reset CI (`#541`).
+- **Simulation Cockpit (`/cockpit/`):** Zero-setup Demo Mode and Live API mode UI with Checking/Connected/Unreachable health state (`#538`), exact 8-decimal Demo balances (`#510`), replay safety & scoped preset cleanup (`#509`, `#530`), preserved rejected-leg recovery (`#535`), authoritative directory guards (`#536`), responsive topology & `axe-core` contrast (`#531`, `#533`), Virtual Clock time jumps, and causal UTC Two-Clocks execution traces (`#511`, `#529`).
 
 ## Scope
 
-Milestone 1 is complete and Milestone 2 is in progress. Independent banks keep their own balances across platform resets. Full snapshot restore requires the original JVM boot. The browser demo uses tab-local state.
+Milestone 1 is complete and Milestone 2 is in progress (**22/38 — 57.9%** on tracker `#300`). Independent banks keep their own balances across platform resets. Full snapshot restore requires the original JVM boot. The browser demo uses tab-local state.
 
 - [Known limitations](https://github.com/mhnuk2007/finsim/blob/main/docs/known-limitations.md)
 - [Implemented and proposed APIs](https://github.com/mhnuk2007/finsim/blob/main/docs/api-catalogue.md)

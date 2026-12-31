@@ -82,7 +82,7 @@ These cases exercise distinct operations. Keep FC-007b for simultaneous admissio
 
 ## 4. Proposed M3 extensions
 
-Use fresh USD 100 buyer and USD 20 merchant fixtures with no fees. Collect 50 unless stated. A confirmed collection leaves 50/70 and no remaining hold. Verify both Spring Boot and Python integrations, with separate store evidence for fulfilment. Label harness-generated notifications. These rows are proposed and do not count toward the M2 baseline.
+Use fresh USD 100 buyer and USD 20 merchant fixtures with no fees. Collect 50 unless stated (`FC-027` uses a separately labelled USD 100 collection fixture opening at 200/50 so the USD 50 examples remain reproducible). A confirmed USD 50 collection leaves 50/70 and no remaining hold. Verify both Spring Boot and Python integrations, with separate store evidence for fulfilment. Label harness-generated notifications. These rows are proposed and do not count toward the M2 baseline.
 
 | ID | SRS or design link | Fault and expected result |
 |---|---|---|
@@ -98,6 +98,7 @@ Use fresh USD 100 buyer and USD 20 merchant fixtures with no fees. Collect 50 un
 | FC-022 | FR-04–09 | Lose the acceptance reply or engine ID. Retry same order with same and different keys. Recover original binding or block with diagnostics. No replacement while uncertain |
 | FC-023 | FR-22–24 | Replay on three fresh platform, store and bank fixtures. Compare normalized effects, journals, cases and fulfilment. Inject divergence and report first mismatch. Quarantine stale events after reset |
 | FC-024 | Scenario F, FR-06–09 | Restart during uncertain compensation. Execute the sequence below through both clients |
+| FC-027 | [Scenario G](m3-test-strategy.md#g-partial-refund-recovery-after-lost-acknowledgement-and-merchant-restart), [FR-14–15](../requirements/m3-application-sandbox.md#3d--refunds-and-reconciliation) | Partial refund USD 40 against a confirmed USD 100 collection loses its reply and delays `refund.succeeded` before merchant restart. Reject competing USD 61 without reservation or funds movement; recover one refund ID across original and equivalent new keys and conflict on changed amount; converge across retry/delivery races, unavailable/conflicting evidence and a second restart to one USD 40 credit/debit, balanced linked postings, USD 60 capacity and matched reconciliation (**UNRUN**) |
 
 ### Scenario F — unsuccessful checkout with a lost reversal reply
 
@@ -108,6 +109,15 @@ Use fresh USD 100 buyer and USD 20 merchant fixtures with no fees. Collect 50 un
 5. Inspect the authorization separately. Release any eligible remainder and confirm zero reserved before allowing a fresh attempt. Preserve links between the failed attempt, reversal and any subsequent attempt.
 
 The transfer-level precedent is FC-005a. Merchant restart, order uniqueness and fulfilment are additional observations.
+
+### Scenario G — partial refund recovery after lost acknowledgement and merchant restart
+
+1. Start from the separately labelled USD 100 fixture (`m3d-usd100-partial-refund-restart`, buyer `200.00000000` / merchant `50.00000000`, zero fees). Confirm a `100.00000000` USD collection (`100.00000000` / `150.00000000`, capacity `100.00000000`). Persist the order, `collectionId`, refund `businessRef` and original command key in the Spring Boot store's PostgreSQL database before dispatching a `40.00000000` USD partial refund.
+2. Apply (or reserve under uncertainty) the `40.00000000` USD refund in FinSim, drop the HTTP acknowledgement, delay the `refund.succeeded` notification and terminate the merchant process while keeping its PostgreSQL database intact. Keep the applied financial state (`140.00000000` / `110.00000000`, `60.00000000` capacity) separate from the store's unconfirmed knowledge.
+3. While the store still lacks confirmation, submit a distinct `61.00000000` USD refund against the same collection. Require `409 RETURN_CAPACITY_EXCEEDED` with zero claim reservation, zero work items, zero participant legs and zero ledger postings.
+4. Restart the store and exercise the original command key, an equivalent request under a new key with the same `businessRef` (recovering the single `refundId`), and a changed amount under that `businessRef` (`409` conflict without mutation). Run controlled schedules for retry before delivery (`G1`), delivery before retry (`G2`) and concurrent retry plus duplicate delivery (`G3`).
+5. Exercise unavailable or conflicting evidence during recovery and a second merchant restart after durable `PENDING` receipt/checkpoint or uncertain binding commit. Preserve uncertainty and the `40.00000000` reservation without premature release, block unsafe claims on conflict, and complete local confirmation once after authoritative evidence is restored.
+6. Repeat status reads and redeliver current and older refund events after recovery. Verify one `40.00000000` USD buyer credit, one `40.00000000` USD merchant debit (`140.00000000` / `110.00000000`, `D/C/R = 1/1/0`), one balanced return journal linked to the capture transfer, one completed refund on the `PAID` order, `60.00000000` USD remaining capacity (counting reservation-to-settled conversion once) and `MATCHED` statement reconciliation. See the full acceptance matrix, verdict gates and open ADR decisions in [m3-test-strategy.md](m3-test-strategy.md#g-partial-refund-recovery-after-lost-acknowledgement-and-merchant-restart) and [m3-traceability.md](../requirements/m3-traceability.md#4-functional-requirements). All branches remain **UNRUN** pending implementation.
 
 ## 5. Run and record evidence
 

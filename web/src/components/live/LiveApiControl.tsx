@@ -13,10 +13,18 @@ import { useEffect, useRef, useState } from "react";
 import type { ReadOnlyGuardState } from "@/api/readOnlyGuard";
 import { cn } from "@/lib/utils";
 
+const HEALTH = {
+  pending: { label: "Checking", dot: "bg-amber-500 ring-2 ring-amber-500/20" },
+  success: { label: "Connected", dot: "bg-emerald-500 ring-2 ring-emerald-500/20" },
+  error: { label: "Unreachable", dot: "bg-rose-500 ring-2 ring-rose-500/20" },
+};
+
 export interface LiveApiControlProps {
   apiBaseUrl: string;
   operatorToken: string;
-  isHealthy: boolean;
+  /** The last answer of the health check; pending until there is one. */
+  health: keyof typeof HEALTH;
+  connectionProblem?: string;
   guardState: ReadOnlyGuardState;
   isOpen: boolean;
   focusTokenOnOpen?: boolean;
@@ -29,7 +37,8 @@ export interface LiveApiControlProps {
 export function LiveApiControl({
   apiBaseUrl,
   operatorToken,
-  isHealthy,
+  health,
+  connectionProblem,
   guardState,
   isOpen,
   focusTokenOnOpen = false,
@@ -95,9 +104,15 @@ export function LiveApiControl({
     onOpenChange(!isOpen);
   };
 
+  const closeAndRestoreFocus = () => {
+    onOpenChange(false);
+    triggerRef.current?.focus();
+  };
+
   const handleApply = (e: React.FormEvent) => {
     e.preventDefault();
     onSaveConnection(tempUrlInput.trim(), tempTokenInput.trim());
+    triggerRef.current?.focus();
   };
 
   const handleClearTokenClick = () => {
@@ -107,7 +122,7 @@ export function LiveApiControl({
   };
 
   return (
-    <div className="relative flex items-center gap-1.5" ref={popoverRef}>
+    <div className="flex items-center gap-1.5 lg:relative" ref={popoverRef}>
       {guardState.locked && (
         <button
           type="button"
@@ -135,23 +150,14 @@ export function LiveApiControl({
         className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-300 dark:hover:bg-slate-800"
         title="Configure Live API Base URL and session Operator Token"
       >
-        <span
-          className={cn(
-            "h-2 w-2 rounded-full",
-            isHealthy
-              ? "bg-emerald-500 ring-2 ring-emerald-500/20"
-              : "bg-rose-500 ring-2 ring-rose-500/20",
-          )}
-        />
-        <span className="font-mono text-[11px]">
-          {isHealthy ? "Connected" : "Unreachable"}
-        </span>
+        <span className={cn("h-2 w-2 rounded-full", HEALTH[health].dot)} />
+        <span className="font-mono text-[11px]">{HEALTH[health].label}</span>
         {hasConfiguredToken && (
           <span
             className={cn(
               "inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold",
               guardState.tokenRejected
-                ? "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                ? "bg-rose-500/15 text-rose-800 dark:text-rose-300"
                 : "bg-emerald-500/15 text-emerald-800 dark:text-emerald-300",
             )}
           >
@@ -169,7 +175,8 @@ export function LiveApiControl({
           role="dialog"
           aria-label="Live API Connection Settings"
           onSubmit={handleApply}
-          className="absolute right-0 top-full z-50 mt-1.5 w-96 max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200 bg-white p-3.5 shadow-xl dark:border-slate-800 dark:bg-slate-900"
+          // Below lg the panel is placed in the page header, which spans the viewport; the trigger may not.
+          className="absolute inset-x-4 top-full z-50 ml-auto mt-1.5 max-w-96 rounded-xl border border-slate-200 bg-white p-3.5 shadow-xl dark:border-slate-800 dark:bg-slate-900 lg:left-auto lg:right-0 lg:w-96"
         >
           <div className="mb-2.5 flex items-center justify-between">
             <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
@@ -178,15 +185,21 @@ export function LiveApiControl({
             <button
               type="button"
               aria-label="Close Live API settings"
-              onClick={() => {
-                onOpenChange(false);
-                triggerRef.current?.focus();
-              }}
+              onClick={closeAndRestoreFocus}
               className="rounded p-0.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
             >
               <X className="h-3.5 w-3.5" />
             </button>
           </div>
+
+          {connectionProblem && (
+            <p
+              role="alert"
+              className="mb-3 break-words rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-2 text-[11px] leading-relaxed text-rose-800 dark:border-rose-500/30 dark:bg-rose-950/40 dark:text-rose-200"
+            >
+              {connectionProblem}
+            </p>
+          )}
 
           {guardState.locked && (
             <div
@@ -302,7 +315,7 @@ export function LiveApiControl({
             <button
               type="button"
               onClick={onDisconnect}
-              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-rose-600 hover:bg-rose-500/10 dark:text-rose-400"
+              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-rose-800 hover:bg-rose-500/10 dark:text-rose-400"
               title="Switch to Demo Mode and clear session Operator Token"
             >
               <LogOut className="h-3 w-3" />
@@ -312,14 +325,14 @@ export function LiveApiControl({
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => onOpenChange(false)}
-                className="rounded-md px-2.5 py-1 text-xs text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
+                onClick={closeAndRestoreFocus}
+                className="rounded-md px-2.5 py-1 text-xs text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="inline-flex items-center gap-1 rounded-md bg-signal-600 px-3 py-1 text-xs font-semibold text-white hover:bg-signal-500 dark:bg-signal-500 dark:text-slate-950 dark:hover:bg-signal-400"
+                className="inline-flex items-center gap-1 rounded-md bg-signal-600 px-3 py-1 text-xs font-semibold text-white hover:bg-signal-700 dark:bg-signal-500 dark:text-slate-950 dark:hover:bg-signal-400"
               >
                 <Check className="h-3 w-3" />
                 Apply

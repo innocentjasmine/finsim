@@ -51,4 +51,4 @@ npm test
 ../../scripts/conformance.sh http://localhost:9012
 ```
 
-Money uses `decimal.js`; JavaScript floating-point numbers are never used for monetary calculations. Idempotency, rejection memory, status lookup, and reversal rules follow the shared contract conformance suite.
+Money uses `decimal.js`; JavaScript floating-point numbers are never used for monetary calculations. Amounts and balances have up to 14 whole digits and 8 decimals: a larger amount returns `400 INVALID_REQUEST`, and a credit that would take the balance past that returns `422 AM02`. Idempotency, rejection memory, status lookup, and reversal rules follow the shared contract conformance suite.

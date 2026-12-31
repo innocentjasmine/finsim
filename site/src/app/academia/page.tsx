@@ -54,7 +54,7 @@ export default function AcademiaPage() {
                 href={`${REPO_BLOB}/docs/academic-lab-guide.md`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="font-mono text-[var(--accent)] hover:underline"
+                className="font-mono text-[var(--accent)] underline"
               >
                 docs/academic-lab-guide.md
               </a>
@@ -76,7 +76,7 @@ export default function AcademiaPage() {
                 href={`${REPO_BLOB}/CITATION.cff`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="font-mono text-[var(--accent)] hover:underline"
+                className="font-mono text-[var(--accent)] underline"
               >
                 CITATION.cff
               </a>

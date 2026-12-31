@@ -1,7 +1,8 @@
 # ADR 0009: Optional account inquiry capability
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-22
+- **Accepted:** 2026-12-31
 - **Deciders:** @mhnuk2007, @innocentjasmine
 - **Comment period ends:** 2026-12-30
 

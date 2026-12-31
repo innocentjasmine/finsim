@@ -123,23 +123,23 @@ describe("demoEngine (ADR 0001 invariants & Presets)", () => {
   });
 
   it("replay key: returns 200 OK on COMPLETED transfer with same idempotency key", () => {
-    const tx1 = demoEngine.createTransfer("sandbox", "key-replay-ok", {
+    const req = {
       from: { institutionId: "bank-a", accountReference: "ACC-1" },
       to: { institutionId: "bank-b", accountReference: "ACC-2" },
       money: { amount: "100.00", currency: "USD" },
       reference: "REPLAY-OK",
-    });
-    expect(tx1.state).toBe("COMPLETED");
+    };
+    const first = demoEngine.createTransferWithStatus("sandbox", "key-replay-ok", req);
+    expect(first.transfer.state).toBe("COMPLETED");
+    expect(first.status).toBe(201);
+    expect(first.replayed).toBe(false);
 
-    // Replay with identical key and body returns original transfer
-    const tx2 = demoEngine.createTransfer("sandbox", "key-replay-ok", {
-      from: { institutionId: "bank-a", accountReference: "ACC-1" },
-      to: { institutionId: "bank-b", accountReference: "ACC-2" },
-      money: { amount: "100.00", currency: "USD" },
-      reference: "REPLAY-OK",
-    });
-    expect(tx2.transactionId).toBe(tx1.transactionId);
-    expect(tx2.state).toBe("COMPLETED");
+    // Replay with identical key and body returns original transfer with 200 / replayed=true
+    const second = demoEngine.createTransferWithStatus("sandbox", "key-replay-ok", req);
+    expect(second.transfer.transactionId).toBe(first.transfer.transactionId);
+    expect(second.transfer.state).toBe("COMPLETED");
+    expect(second.status).toBe(200);
+    expect(second.replayed).toBe(true);
   });
 
   it("api client: checkHealth returns true in demo mode", async () => {
@@ -356,8 +356,10 @@ describe("demoEngine (ADR 0001 invariants & Presets)", () => {
     expect(adv2.virtualNow).toBe("2026-01-02T00:00:00.000Z");
 
     // Rejects both, neither, zero duration, and backward advanceTo
+    // @ts-expect-error neither field
     expect(() => demoEngine.advanceClock({})).toThrowError(DemoApiError);
     expect(() =>
+      // @ts-expect-error both fields
       demoEngine.advanceClock({ advanceBy: "PT1H", advanceTo: "2026-01-03T00:00:00Z" }),
     ).toThrowError(DemoApiError);
     expect(() => demoEngine.advanceClock({ advanceBy: "PT0S" })).toThrowError(DemoApiError);
@@ -691,6 +693,12 @@ describe("demoEngine (ADR 0001 invariants & Presets)", () => {
 
     // Seed 0 must also be deterministic (not skipped as falsy)
     expect(runSeededSequence(0)).toEqual(runSeededSequence(0));
+
+    // Demo uses a seed's low 32 bits only, as docs/known-limitations.md says
+    expect(runSeededSequence(42 + 2 ** 32)).toEqual(run1);
+    expect(runSeededSequence(42 - 2 ** 32)).toEqual(run1);
+    expect(runSeededSequence(43)).not.toEqual(run1);
+    expect(runSeededSequence(42 + 2 ** 31)).not.toEqual(run1);
 
     // Deleting / clearing resets rules cleanly without leaking stale faults
     demoEngine.clearFaults();
@@ -1208,4 +1216,235 @@ describe("Issue #340: DUPLICATE_DELIVERY tracing for rejected legs and compensat
       expect(getDemoAccounts()[`bank-b:${row.destination}`].balance).toBe(row.expectedDestBalance);
     },
   );
+});
+
+describe("Issue #339: preserve rejected leg evidence on RESPONSE_LOST_AFTER_PROCESSING", () => {
+  it.each([
+    {
+      stage: "DEBIT",
+      target: "bank-a",
+      amount: "1001.00",
+      to: "ACC-2",
+      code: "AM04",
+      emitter: "SOURCE",
+      expectedDestBalance: "500.00",
+      expectedReversals: 0,
+    },
+    {
+      stage: "CREDIT",
+      target: "bank-b",
+      amount: "100.00",
+      to: "ACC-CLOSED",
+      code: "AC04",
+      emitter: "DESTINATION",
+      expectedDestBalance: "0.00",
+      expectedReversals: 1,
+    },
+  ] as const)(
+    "recovers the lost $stage refusal without losing reason code or duplicating legs",
+    ({ stage, target, amount, to, code, emitter, expectedDestBalance, expectedReversals }) => {
+      resetDemoEngine();
+      demoEngine.addFault({
+        target,
+        stage,
+        type: "TIMEOUT",
+        behavior: "RESPONSE_LOST_AFTER_PROCESSING",
+        probability: 1,
+        times: 1,
+      });
+      const req = {
+        from: { institutionId: "bank-a", accountReference: "ACC-1" },
+        to: { institutionId: "bank-b", accountReference: to },
+        money: { amount, currency: "USD" },
+        reference: "LOST-REFUSAL",
+      };
+      const tx = demoEngine.createTransfer("sandbox", "lost-refusal-001", req);
+      expect(tx.state).toBe("UNKNOWN");
+
+      const resolved = demoEngine.resolveTransfer(tx.transactionId);
+      const events = demoEngine.getTrace(tx.transactionId).events;
+      const allCalls = events.filter((e) => e.kind === "OUTBOUND_CALL");
+      const summarize = (e: (typeof allCalls)[number]) => {
+        const reqObj = e.request as { method?: string; reversalOf?: string } | undefined;
+        return {
+          stage: e.stage,
+          target: e.target,
+          method: reqObj?.method ?? "POST",
+          isReversal: reqObj?.reversalOf === tx.transactionId,
+        };
+      };
+
+      if (stage === "DEBIT") {
+        expect(allCalls.map(summarize)).toEqual([
+          { stage: "DEBIT_LEG", target: "bank-a", method: "POST", isReversal: false },
+          { stage: "RESOLUTION", target: "bank-a", method: "GET", isReversal: false },
+        ]);
+      } else {
+        expect(allCalls.map(summarize)).toEqual([
+          { stage: "DEBIT_LEG", target: "bank-a", method: "POST", isReversal: false },
+          { stage: "CREDIT_LEG", target: "bank-b", method: "POST", isReversal: false },
+          { stage: "RESOLUTION", target: "bank-a", method: "GET", isReversal: false },
+          { stage: "RESOLUTION", target: "bank-b", method: "GET", isReversal: false },
+          { stage: "REVERSAL", target: "bank-a", method: "POST", isReversal: true },
+        ]);
+      }
+      const calls = allCalls.filter((e) => e.target === target);
+
+      expect(calls).toHaveLength(2); // original attempt and status lookup
+      expect(calls[1].response).toMatchObject({
+        status: 200,
+        transactionId: tx.transactionId,
+        leg: stage,
+        paymentStatus: "REJECTED",
+        reasonCode: code,
+        provenance: "SYNTHETIC",
+      });
+      expect(resolved).toMatchObject({
+        state: "REJECTED",
+        reasonCode: code,
+        emittedBy: emitter,
+        pendingAction: "NONE",
+        needsManualReview: false,
+      });
+
+      const reversalCalls = events.filter(
+        (e) =>
+          e.kind === "OUTBOUND_CALL" &&
+          (e.request as { reversalOf?: string } | undefined)?.reversalOf === tx.transactionId,
+      );
+      expect(reversalCalls).toHaveLength(expectedReversals);
+      expect(getDemoAccounts()["bank-a:ACC-1"].balance).toBe("1000.00");
+      expect(getDemoAccounts()[`bank-b:${to}`].balance).toBe(expectedDestBalance);
+
+      // Repeated Resolve and same-key replay cause no extra calls or balance changes
+      const countAfterResolve = events.length;
+      const resolvedAgain = demoEngine.resolveTransfer(tx.transactionId);
+      expect(resolvedAgain).toMatchObject({ state: "REJECTED", reasonCode: code, emittedBy: emitter });
+      const replay = demoEngine.createTransfer("sandbox", "lost-refusal-001", req);
+      expect(replay.transactionId).toBe(tx.transactionId);
+      expect(demoEngine.getTrace(tx.transactionId).events).toHaveLength(countAfterResolve);
+      expect(getDemoAccounts()["bank-a:ACC-1"].balance).toBe("1000.00");
+      expect(getDemoAccounts()[`bank-b:${to}`].balance).toBe(expectedDestBalance);
+    },
+  );
+
+  it("keeps BEFORE_PROCESSING timeouts recordless (404 LEG_NOT_FOUND)", () => {
+    resetDemoEngine();
+    demoEngine.addFault({
+      target: "bank-a",
+      stage: "DEBIT",
+      type: "TIMEOUT",
+      behavior: "BEFORE_PROCESSING",
+      probability: 1,
+      times: 1,
+    });
+    const tx = demoEngine.createTransfer("sandbox", "before-proc-debit", {
+      from: { institutionId: "bank-a", accountReference: "ACC-1" },
+      to: { institutionId: "bank-b", accountReference: "ACC-2" },
+      money: { amount: "1001.00", currency: "USD" },
+      reference: "BEFORE-PROCESSING",
+    });
+    expect(tx.state).toBe("UNKNOWN");
+    const resolved = demoEngine.resolveTransfer(tx.transactionId);
+    const debitCalls = demoEngine
+      .getTrace(tx.transactionId)
+      .events.filter((e) => e.kind === "OUTBOUND_CALL");
+    expect(debitCalls).toHaveLength(2);
+    expect(debitCalls.map((e) => e.target)).toEqual(["bank-a", "bank-a"]);
+    expect(debitCalls[1].response).toMatchObject({ status: 404, code: "LEG_NOT_FOUND" });
+    expect(resolved).toMatchObject({
+      state: "REJECTED",
+      reasonCode: "FINSIM_TIMEOUT",
+      emittedBy: "FINSIM",
+    });
+    expect(getDemoAccounts()["bank-a:ACC-1"].balance).toBe("1000.00");
+    expect(getDemoAccounts()["bank-b:ACC-2"].balance).toBe("500.00");
+  });
+
+  it("preserves a retried CREDIT refusal across RESPONSE_LOST_AFTER_PROCESSING and clears evidence on reset", () => {
+    resetDemoEngine();
+    demoEngine.addFault({
+      target: "bank-b",
+      stage: "CREDIT",
+      type: "TIMEOUT",
+      behavior: "BEFORE_PROCESSING",
+      probability: 1,
+      times: 1,
+    });
+    demoEngine.addFault({
+      target: "bank-b",
+      stage: "RESOLVE_CREDIT",
+      type: "TIMEOUT",
+      behavior: "RESPONSE_LOST_AFTER_PROCESSING",
+      probability: 1,
+      times: 1,
+    });
+    const req = {
+      from: { institutionId: "bank-a", accountReference: "ACC-1" },
+      to: { institutionId: "bank-b", accountReference: "ACC-CLOSED" },
+      money: { amount: "100.00", currency: "USD" },
+      reference: "LOST-RETRY-REFUSAL",
+    };
+    const tx = demoEngine.createTransfer("sandbox", "lost-retry-refusal", req);
+    expect(tx.state).toBe("UNKNOWN");
+    expect(getDemoAccounts()["bank-a:ACC-1"].balance).toBe("900.00");
+
+    // First resolve: status lookup 404 -> retried CREDIT hits closed account + lost reply -> stays UNKNOWN
+    const stillUnknown = demoEngine.resolveTransfer(tx.transactionId);
+    expect(stillUnknown.state).toBe("UNKNOWN");
+    expect(stillUnknown.pendingAction).toBe("RETRY_CREDIT");
+
+    // Second resolve: status lookup returns preserved AC04 -> reverses debit once without resending credit
+    const resolved = demoEngine.resolveTransfer(tx.transactionId);
+    expect(resolved).toMatchObject({
+      state: "REJECTED",
+      reasonCode: "AC04",
+      emittedBy: "DESTINATION",
+      pendingAction: "NONE",
+    });
+    const destCalls = demoEngine
+      .getTrace(tx.transactionId)
+      .events.filter((e) => e.kind === "OUTBOUND_CALL" && e.target === "bank-b");
+    expect(destCalls).toHaveLength(4); // initial timeout, 404 lookup, retry timeout, rejected lookup
+    expect(destCalls[3].response).toMatchObject({
+      status: 200,
+      leg: "CREDIT",
+      paymentStatus: "REJECTED",
+      reasonCode: "AC04",
+    });
+    expect(getDemoAccounts()["bank-a:ACC-1"].balance).toBe("1000.00");
+    expect(getDemoAccounts()["bank-b:ACC-CLOSED"].balance).toBe("0.00");
+
+    resetDemoEngine();
+    expect(demoEngine.listTransfers().items).toHaveLength(0);
+    expect(getDemoAccounts()["bank-a:ACC-1"].balance).toBe("1000.00");
+
+    // Reusing the same Demo transactionId after reset must not inherit prior rejected-leg evidence.
+    demoEngine.addFault({
+      target: "bank-b",
+      stage: "CREDIT",
+      type: "TIMEOUT",
+      behavior: "RESPONSE_LOST_AFTER_PROCESSING",
+      probability: 1,
+      times: 1,
+    });
+    const freshTx = demoEngine.createTransfer("sandbox", "post-reset-reuse", {
+      from: { institutionId: "bank-a", accountReference: "ACC-1" },
+      to: { institutionId: "bank-b", accountReference: "ACC-2" },
+      money: { amount: "100.00", currency: "USD" },
+      reference: "POST-RESET",
+    });
+    expect(freshTx.transactionId).toBe(tx.transactionId);
+    expect(freshTx.state).toBe("UNKNOWN");
+
+    const freshResolved = demoEngine.resolveTransfer(freshTx.transactionId);
+    expect(freshResolved).toMatchObject({
+      state: "COMPLETED",
+      pendingAction: "NONE",
+      needsManualReview: false,
+    });
+    expect(freshResolved.reasonCode).toBeNull();
+    expect(getDemoAccounts()["bank-a:ACC-1"].balance).toBe("900.00");
+    expect(getDemoAccounts()["bank-b:ACC-2"].balance).toBe("600.00");
+  });
 });

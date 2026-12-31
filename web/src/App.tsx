@@ -161,6 +161,8 @@ function AppShell({
     queryFn: () => api.checkHealth(),
     refetchInterval: mode === "live" ? 15000 : false,
     enabled: mode === "live",
+    // Offline, a check has to fail; one that waits for the connection would leave the last answer standing.
+    networkMode: "always",
   });
 
   const networksQuery = useQuery({
@@ -203,6 +205,25 @@ function AppShell({
     setPendingTxId(null);
   };
 
+  // A link or a lookup can name a payment of another network. It opens in its own network, so that its
+  // graph, its directory and Resolve never stand under a network it does not belong to.
+  const openTransfer = (tx: TransferResponse) => {
+    if (tx.networkId !== networkId) {
+      if (networks && networks.length > 0 && !networks.some((n) => n.id === tx.networkId)) {
+        setPendingTxId(null);
+        showToast(
+          `${tx.transactionId} belongs to network ${tx.networkId}, which is not available here.`,
+          "warning",
+        );
+        return;
+      }
+      setNetworkId(tx.networkId);
+      setScopeEpoch((n) => n + 1);
+      showToast(`${tx.transactionId} belongs to network ${tx.networkId}. Switched to it.`, "info");
+    }
+    selectTransfer(tx);
+  };
+
   const upsertTransfer = (tx: TransferResponse) => {
     selectTransfer(tx);
     queryClient.invalidateQueries({ queryKey: ["transfers"] });
@@ -226,17 +247,14 @@ function AppShell({
     }
     upsertTransfer(tx);
   };
-  const selectTransferInScope = (tx: TransferResponse) => {
-    if (isCurrentScope()) selectTransfer(tx);
+  const openTransferInScope = (tx: TransferResponse) => {
+    if (isCurrentScope()) openTransfer(tx);
   };
 
   useEffect(() => {
     if (!pendingTxId || isNetworkValidationPending || isRequestedNetworkInvalid) return;
     if (deepLinkedTransferQuery.data) {
-      const fetched = deepLinkedTransferQuery.data;
-      setActiveTransfer(fetched);
-      setPendingTxId(null);
-
+      openTransfer(deepLinkedTransferQuery.data);
     } else if (deepLinkedTransferQuery.isError) {
       showToast(`Could not load transfer ${pendingTxId} from URL`, "warning");
       setPendingTxId(null);
@@ -398,6 +416,8 @@ function AppShell({
       <aside
         id="mobile-nav-drawer"
         aria-label="Mobile navigation"
+        // Closed, it is off screen, and Tab must not go there.
+        inert={!sidebarOpen}
         className={cn(
           "fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r border-slate-200 bg-white p-3 shadow-2xl transition-transform duration-200 ease-in-out dark:border-slate-800 dark:bg-slate-900 md:hidden",
           sidebarOpen ? "translate-x-0" : "-translate-x-full",
@@ -449,7 +469,7 @@ function AppShell({
       {/* Main Content */}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Top Bar */}
-        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-5 py-3 dark:border-slate-800 dark:bg-slate-900/60">
+        <header className="relative flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-5 py-3 dark:border-slate-800 dark:bg-slate-900/60">
           <div className="flex flex-wrap items-center gap-2.5">
             {/* Hamburger button on mobile */}
             <button
@@ -528,9 +548,14 @@ function AppShell({
             <VirtualClockWidget mode={mode} apiBaseUrl={apiBaseUrl} />
 
             {/* Dual-Mode Switcher */}
-            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-xs dark:border-slate-700 dark:bg-slate-950">
+            <div
+              role="group"
+              aria-label="Connection mode"
+              className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+            >
               <button
                 type="button"
+                aria-pressed={mode === "demo"}
                 onClick={() => handleModeChange("demo")}
                 className={cn(
                   "rounded-md px-2.5 py-1 font-medium transition",
@@ -543,6 +568,7 @@ function AppShell({
               </button>
               <button
                 type="button"
+                aria-pressed={mode === "live"}
                 onClick={() => handleModeChange("live")}
                 className={cn(
                   "rounded-md px-2.5 py-1 font-medium transition",
@@ -560,7 +586,8 @@ function AppShell({
               <LiveApiControl
                 apiBaseUrl={apiBaseUrl}
                 operatorToken={operatorToken}
-                isHealthy={healthQuery.data === true}
+                health={healthQuery.status}
+                connectionProblem={healthQuery.error?.message}
                 guardState={guardState}
                 isOpen={isUrlPopoverOpen}
                 focusTokenOnOpen={focusTokenOnOpen}
@@ -616,8 +643,8 @@ function AppShell({
               mode={mode}
               networkId={networkId}
               selected={activeTransfer}
-              onSelect={selectTransferInScope}
-              onUpdate={selectTransferInScope}
+              onSelect={openTransferInScope}
+              onUpdate={openTransferInScope}
 
               onOpenLiveAuth={handleOpenLiveAuth}
             />

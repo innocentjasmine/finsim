@@ -1,14 +1,19 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Building2, Globe, Plus, UserPlus } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { getStoredOperatorToken } from "@/api/client";
 import { useFinSimApi } from "@/api/FinSimApiContext";
 import { formatMutationError, isOperatorGuardError } from "@/api/readOnlyGuard";
 import type { Capability, ConnectionMode, InstitutionType } from "@/api/types";
-import { MutationAlert } from "@/components/shared/MutationAlert";
+import {
+  MutationAlert,
+  mutationError,
+  type MutationError,
+} from "@/components/shared/MutationAlert";
 import { SyntheticBadge } from "@/components/shared/StateBadge";
 import { useToast } from "@/components/shared/Toast";
 import { cn } from "@/lib/utils";
+import { mutationNetworkMode } from "@/lib/mutationNetworkMode";
 
 interface NetworkViewProps {
   mode: ConnectionMode;
@@ -17,6 +22,7 @@ interface NetworkViewProps {
   onOpenLiveAuth?: () => void;
 }
 
+/** The capabilities the form offers. The API has more, which the directory marks. */
 const ALL_CAPABILITIES: Capability[] = [
   "ACCOUNT_DEBIT",
   "ACCOUNT_CREDIT",
@@ -41,9 +47,7 @@ export function NetworkView({
   const [capabilities, setCapabilities] = useState<Capability[]>(ALL_CAPABILITIES);
   const [joinAfter, setJoinAfter] = useState(true);
   const [existingMemberId, setExistingMemberId] = useState("");
-  const [errorState, setErrorState] = useState<{ message: string; isAuthGuard: boolean } | null>(
-    null,
-  );
+  const [errorState, setErrorState] = useState<MutationError | null>(null);
 
   const previousContext = useRef({ mode, networkId, defaultBaseUrl });
 
@@ -56,11 +60,13 @@ export function NetworkView({
     previousContext.current = { mode, networkId, defaultBaseUrl };
   }, [mode, networkId, defaultBaseUrl]);
 
-  const handleMutationError = (err: unknown, fallback: string) => {
+  const handleMutationError = (err: unknown, fallback: string, inScope = true, context = "") => {
     const isAuthGuard = isOperatorGuardError(err);
-    const msg = formatMutationError(err, fallback, Boolean(getStoredOperatorToken()));
-    setErrorState({ message: msg, isAuthGuard });
-    showToast(msg, isAuthGuard ? "warning" : "error");
+    const msg = context + formatMutationError(err, fallback, Boolean(getStoredOperatorToken()));
+    if (inScope) {
+      setErrorState(mutationError(msg, isAuthGuard));
+    }
+    showToast(msg, isAuthGuard ? "warning" : "error", { announced: !inScope });
   };
 
   const directoryQuery = useQuery({
@@ -84,7 +90,46 @@ export function NetworkView({
     );
   };
 
+  const refreshMembers = () => {
+    queryClient.invalidateQueries({ queryKey: ["directory", mode, apiBaseUrl, networkId] });
+    queryClient.invalidateQueries({ queryKey: ["networks", mode, apiBaseUrl] });
+  };
+
+  const viewScope = JSON.stringify([mode, apiBaseUrl, networkId]);
+  const viewScopeRef = useRef(viewScope);
+  useLayoutEffect(() => {
+    viewScopeRef.current = viewScope;
+  }, [viewScope]);
+  // The callbacks of a mutation see the network shown when it ends; these are of the one where it began.
+  const captureScope = () => ({
+    isSameScope: () => viewScopeRef.current === viewScope,
+    refreshMembers,
+    refreshInstitutions: () =>
+      queryClient.invalidateQueries({ queryKey: ["institutions", mode, apiBaseUrl] }),
+  });
+
+  const join = async (institutionId: string) => {
+    try {
+      await api.addNetworkMember(networkId, institutionId);
+    } catch (err) {
+      if (isOperatorGuardError(err)) {
+        throw err;
+      }
+      // Maybe only the reply was lost. Ask the registry: the cached networks are older than the join.
+      const current = await api.listNetworks().catch(() => {
+        throw new Error(
+          `${formatMutationError(err, "Failed to add member")} (the members of ${networkId} can't be read either, so ${institutionId} may have joined)`,
+        );
+      });
+      if (!current.find((n) => n.id === networkId)?.memberIds.includes(institutionId)) {
+        throw err;
+      }
+    }
+  };
+
   const registerMutation = useMutation({
+    networkMode: mutationNetworkMode(mode),
+    onMutate: captureScope,
     mutationFn: async () => {
       const created = await api.registerInstitution({
         id,
@@ -94,37 +139,61 @@ export function NetworkView({
         capabilities,
       });
       if (joinAfter) {
-        await api.addNetworkMember(networkId, created.id);
+        try {
+          await join(created.id);
+        } catch (err) {
+          const context = `${created.id} is registered. Joining ${networkId} failed: `;
+          return { created, joinFailure: { err, context } };
+        }
       }
-      return created;
+      return { created };
     },
-    onSuccess: () => {
-      setErrorState(null);
-      queryClient.invalidateQueries({ queryKey: ["directory", mode, apiBaseUrl, networkId] });
-      queryClient.invalidateQueries({ queryKey: ["networks", mode, apiBaseUrl] });
+    onSuccess: ({ created, joinFailure }, _vars, scope) => {
+      const inScope = scope.isSameScope();
+      if (joinFailure) {
+        if (inScope) {
+          // The picker offers the join alone, so nobody has to register again.
+          setExistingMemberId(created.id);
+        }
+        handleMutationError(joinFailure.err, "Failed to add member", inScope, joinFailure.context);
+      } else if (inScope) {
+        setErrorState(null);
+      }
     },
-    // The institution was created even if the auto-join failed, so refresh the
-    // picker source regardless of the join outcome.
-    onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: ["institutions", mode, apiBaseUrl] });
+    onSettled: (_data, _err, _vars, scope) => {
+      scope?.refreshMembers();
+      scope?.refreshInstitutions();
     },
-    onError: (err) => handleMutationError(err, "Registration failed"),
+    onError: (err, _vars, scope) =>
+      handleMutationError(err, "Registration failed", scope?.isSameScope()),
   });
 
   const addMemberMutation = useMutation({
-    mutationFn: (institutionId: string) => api.addNetworkMember(networkId, institutionId),
-    onSuccess: () => {
+    networkMode: mutationNetworkMode(mode),
+    onMutate: captureScope,
+    mutationFn: join,
+    onSuccess: (_data, _vars, scope) => {
+      if (!scope.isSameScope()) return;
       setErrorState(null);
       setExistingMemberId("");
-      queryClient.invalidateQueries({ queryKey: ["directory", mode, apiBaseUrl, networkId] });
-      queryClient.invalidateQueries({ queryKey: ["networks", mode, apiBaseUrl] });
     },
-    onError: (err) => handleMutationError(err, "Failed to add member"),
+    onSettled: (_data, _err, _vars, scope) => scope?.refreshMembers(),
+    onError: (err, _vars, scope) =>
+      handleMutationError(err, "Failed to add member", scope?.isSameScope()),
   });
 
   const directory = directoryQuery.data;
   const networks = networksQuery.data ?? [];
-  const memberIds = new Set((directory?.participants ?? []).map((p) => p.id));
+  // The directory has the active participants only; a suspended one is still a member.
+  const memberIds = new Set([
+    ...(networks.find((n) => n.id === networkId)?.memberIds ?? []),
+    ...(directory?.participants ?? []).map((p) => p.id),
+  ]);
+  // Demo runs without a connection, where its reads are paused but its joins are not.
+  const membersRead =
+    networksQuery.isSuccess &&
+    !networksQuery.isFetching &&
+    !(mode === "live" && networksQuery.isPaused);
   const availableToJoin = (institutionsQuery.data ?? []).filter((inst) => !memberIds.has(inst.id));
   const selectedExistingId =
     existingMemberId && availableToJoin.some((i) => i.id === existingMemberId)
@@ -136,6 +205,7 @@ export function NetworkView({
       {errorState && (
         <div className="lg:col-span-3">
           <MutationAlert
+            key={errorState.id}
             message={errorState.message}
             isAuthGuard={errorState.isAuthGuard}
             mode={mode}
@@ -222,15 +292,31 @@ export function NetworkView({
                   </option>
                 ))}
               </select>
-              <button
-                type="button"
-                disabled={!selectedExistingId || addMemberMutation.isPending}
-                onClick={() => selectedExistingId && addMemberMutation.mutate(selectedExistingId)}
-                className="inline-flex items-center gap-1 rounded-md bg-emerald-700 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-600 disabled:opacity-50"
-              >
-                <UserPlus className="h-3.5 w-3.5" />
-                Join {networkId}
-              </button>
+              {networksQuery.isError ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={networksQuery.isFetching}
+                    onClick={refreshMembers}
+                    className="rounded-md border border-slate-300 px-2.5 py-1 text-xs font-semibold hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800"
+                  >
+                    Read members again
+                  </button>
+                  <span className="text-slate-600 dark:text-slate-400">
+                    The members of {networkId} can&apos;t be read.
+                  </span>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  disabled={!selectedExistingId || !membersRead || addMemberMutation.isPending}
+                  onClick={() => selectedExistingId && addMemberMutation.mutate(selectedExistingId)}
+                  className="inline-flex items-center gap-1 rounded-md bg-emerald-700 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+                >
+                  <UserPlus className="h-3.5 w-3.5" />
+                  Join {networkId}
+                </button>
+              )}
             </div>
           )}
 
@@ -244,7 +330,7 @@ export function NetworkView({
                   <div className="flex items-center gap-2">
                     <span className="font-mono font-semibold">{p.id}</span>
                     <span className="text-slate-600 dark:text-slate-400">{p.name}</span>
-                    <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                    <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-800 dark:text-emerald-300">
                       {p.status}
                     </span>
                   </div>
@@ -259,6 +345,7 @@ export function NetworkView({
                       className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] text-slate-600 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300"
                     >
                       {cap}
+                      {!ALL_CAPABILITIES.includes(cap) && " · API only"}
                     </span>
                   ))}
                 </div>
@@ -368,7 +455,7 @@ export function NetworkView({
           type="button"
           disabled={registerMutation.isPending || capabilities.length === 0}
           onClick={() => registerMutation.mutate()}
-          className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-signal-600 px-3 py-2 text-xs font-semibold text-white hover:bg-signal-500 dark:bg-signal-500 dark:text-slate-950 dark:hover:bg-signal-400 disabled:opacity-50"
+          className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-signal-600 px-3 py-2 text-xs font-semibold text-white hover:bg-signal-700 dark:bg-signal-500 dark:text-slate-950 dark:hover:bg-signal-400 disabled:opacity-50"
         >
           <Plus className="h-3.5 w-3.5" />
           Register Institution

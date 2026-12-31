@@ -10,6 +10,8 @@ import io.github.mhnuk2007.finsim.simulation.SimulationDtos.SimulationErrorRespo
 import io.github.mhnuk2007.finsim.simulation.SimulationExceptions.InvalidSimulationRequestException;
 import io.github.mhnuk2007.finsim.simulation.SimulationExceptions.SimulationControlDisabledException;
 import io.github.mhnuk2007.finsim.simulation.SimulationExceptions.SnapshotReconciliationRequiredException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -19,6 +21,8 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 @RestControllerAdvice(
     basePackageClasses = {VirtualClockController.class, SimulationController.class})
 public class SimulationExceptionHandler {
+
+  private static final Logger log = LoggerFactory.getLogger(SimulationExceptionHandler.class);
 
   @ExceptionHandler(SimulationControlDisabledException.class)
   public ResponseEntity<SimulationErrorResponse> handleControlDisabled(
@@ -88,5 +92,18 @@ public class SimulationExceptionHandler {
             new SimulationErrorResponse(
                 ApiErrorCode.INVALID_REQUEST.code(),
                 "Malformed or unreadable JSON request payload."));
+  }
+
+  /**
+   * A lifecycle step that failed before its commit was rolled back: the active run is unchanged.
+   */
+  @ExceptionHandler(RuntimeException.class)
+  public ResponseEntity<SimulationErrorResponse> handleUnexpected(RuntimeException ex) {
+    log.error("Simulation control request failed", ex);
+    return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+        .body(
+            new SimulationErrorResponse(
+                ApiErrorCode.INTERNAL_ERROR.code(),
+                "The request failed unexpectedly. See the server log for the cause."));
   }
 }

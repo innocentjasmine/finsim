@@ -5,11 +5,18 @@ import { getStoredOperatorToken } from "@/api/client";
 import { useFinSimApi } from "@/api/FinSimApiContext";
 import { formatMutationError, isOperatorGuardError } from "@/api/readOnlyGuard";
 import type { ConnectionMode, TransferResponse } from "@/api/types";
-import { MutationAlert } from "@/components/shared/MutationAlert";
+import {
+  MutationAlert,
+  mutationError,
+  type MutationError,
+} from "@/components/shared/MutationAlert";
 import { StateBadge } from "@/components/shared/StateBadge";
 import { useToast } from "@/components/shared/Toast";
 import { TraceWaterfall } from "@/features/traces/TraceWaterfall";
+import { useTransferTrace } from "@/features/traces/useTransferTrace";
 import { cn, formatMoney } from "@/lib/utils";
+import { mutationNetworkMode } from "@/lib/mutationNetworkMode";
+import { resolveOutcome } from "@/lib/resolveOutcome";
 
 interface TracesViewProps {
   mode: ConnectionMode;
@@ -43,10 +50,7 @@ export function TracesView({
   const { showToast } = useToast();
   const [lookupId, setLookupId] = useState("");
   const [lookupError, setLookupError] = useState<string | null>(null);
-  const [resolveErrorState, setResolveErrorState] = useState<{
-    message: string;
-    isAuthGuard: boolean;
-  } | null>(null);
+  const [resolveErrorState, setResolveErrorState] = useState<MutationError | null>(null);
 
   const [offset, setOffset] = useState(0);
   useEffect(() => setOffset(0), [mode, apiBaseUrl, networkId]);
@@ -87,11 +91,7 @@ export function TracesView({
     }
   };
 
-  const traceQuery = useQuery({
-    queryKey: ["trace", mode, apiBaseUrl, selected?.transactionId, selected?.state],
-    queryFn: () => api.getTrace(selected!.transactionId),
-    enabled: Boolean(selected?.transactionId),
-  });
+  const traceQuery = useTransferTrace(mode, selected);
 
   // Refresh the selected transfer (and its trace) along with the history list.
   // The result is applied only if the same transfer is still selected in the same scope,
@@ -119,12 +119,14 @@ export function TracesView({
   };
 
   const resolveMutation = useMutation({
+    networkMode: mutationNetworkMode(mode),
     mutationFn: ({ id }: { id: string; scope: ResolveScope }) => api.resolveTransfer(id),
     onSuccess: (tx, { id, scope }) => {
       if (resolveScope.current === scope && activeTransferId.current === id && tx.transactionId === id) {
         detailRefreshVersion.current += 1;
         setResolveErrorState(null);
         onUpdate(tx);
+        showToast(...resolveOutcome(tx));
       }
       queryClient.invalidateQueries({ queryKey: ["transfers"] });
       queryClient.invalidateQueries({ queryKey: ["trace", scope.mode, scope.apiBaseUrl, id] });
@@ -137,8 +139,8 @@ export function TracesView({
         "Resolve failed",
         Boolean(getStoredOperatorToken()),
       );
-      setResolveErrorState({ message: msg, isAuthGuard });
-      showToast(msg, isAuthGuard ? "warning" : "error");
+      setResolveErrorState(mutationError(msg, isAuthGuard));
+      showToast(msg, isAuthGuard ? "warning" : "error", { announced: false });
     },
   });
 
@@ -182,14 +184,14 @@ export function TracesView({
           <button
             type="submit"
             aria-label="Search transfer"
-            className="inline-flex items-center gap-1 rounded-lg bg-signal-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-signal-500 dark:bg-signal-500 dark:text-slate-950 dark:hover:bg-signal-400"
+            className="inline-flex items-center gap-1 rounded-lg bg-signal-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-signal-700 dark:bg-signal-500 dark:text-slate-950 dark:hover:bg-signal-400"
           >
             <Search className="h-3.5 w-3.5" />
           </button>
         </form>
 
         {lookupError && (
-          <p className="font-mono text-xs text-rose-500">{lookupError}</p>
+          <p className="font-mono text-xs text-rose-700 dark:text-rose-500">{lookupError}</p>
         )}
 
         <div className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -268,6 +270,7 @@ export function TracesView({
       <div className="space-y-3 lg:col-span-2">
         {resolveErrorState && (
           <MutationAlert
+            key={resolveErrorState.id}
             message={resolveErrorState.message}
             isAuthGuard={resolveErrorState.isAuthGuard}
             mode={mode}
@@ -279,21 +282,15 @@ export function TracesView({
             {detailStale && (
               <div
                 role="status"
-                className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 font-mono text-xs text-amber-700 dark:text-amber-300"
+                className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 font-mono text-xs text-amber-800 dark:text-amber-300"
               >
                 Could not refresh {selected.transactionId}. The details below may be out of date.
-              </div>
-            )}
-            {traceQuery.isError && (
-              <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 font-mono text-xs text-amber-700 dark:text-amber-300">
-                Could not fetch trace for {selected.transactionId}:{" "}
-                {traceQuery.error instanceof Error ? traceQuery.error.message : "Trace unavailable"}
               </div>
             )}
             <TraceWaterfall
               mode={mode}
               transfer={selected}
-              trace={traceQuery.data}
+              traceQuery={traceQuery}
               onResolve={(id) => {
                 const scope = resolveScope.current;
                 if (scope) resolveMutation.mutate({ id, scope });

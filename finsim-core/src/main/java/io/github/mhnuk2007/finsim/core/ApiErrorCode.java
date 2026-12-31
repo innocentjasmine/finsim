@@ -55,6 +55,8 @@ public enum ApiErrorCode {
   SIMULATION_RESTORE_FAILED(
       "SIMULATION_RESTORE_FAILED",
       "Simulation restore failed after persistence commit; reset required"),
+  INTERNAL_ERROR(
+      "INTERNAL_ERROR", "The request failed unexpectedly; see the server log for the cause"),
   AUTHORIZATION_ALREADY_TERMINAL(
       "AUTHORIZATION_ALREADY_TERMINAL", "The authorization is already terminal"),
   AUTHORIZATION_EXPIRED("AUTHORIZATION_EXPIRED", "The authorization has expired"),

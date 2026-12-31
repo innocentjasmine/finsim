@@ -17,6 +17,11 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 
+# FinSim keeps 14 whole digits and 8 decimals (NUMERIC(22, 8)). The sum of two such amounts fits in the
+# 28 digits to which Decimal rounds a result.
+LIMIT = Decimal("100000000000000")
+
+
 class Direction(str, Enum):
     DEBIT = "DEBIT"
     CREDIT = "CREDIT"
@@ -184,6 +189,8 @@ class Bank:
 
         if request.direction is Direction.DEBIT:
             self._balances[account] -= amount
+        elif self._balances[account] + amount >= LIMIT:
+            return self._reject(request, amount, "AM02", "Credit would overflow the balance.", True)
         else:
             self._balances[account] += amount
         if request.reversalOf is not None:
@@ -221,9 +228,11 @@ class Bank:
         if not re.fullmatch(r"[A-Z]{3}", request.money.currency):
             return "money.currency must be three uppercase letters."
         try:
-            Decimal(request.money.amount)
+            amount = Decimal(request.money.amount)
         except InvalidOperation:
             return "money.amount must be a decimal string."
+        if amount >= LIMIT:
+            return "money.amount is too large."
         if request.provenance != "SYNTHETIC":
             return "provenance must be SYNTHETIC."
         if request.reversalOf is not None and request.direction is not Direction.CREDIT:

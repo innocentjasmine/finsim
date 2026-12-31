@@ -149,8 +149,9 @@ All mutating endpoints use the guard from ADR 0003, `finsim.simulation.control-e
 | `SNAPSHOT_INCOMPATIBLE` | `422` | Snapshot cannot be restored in this environment (for example a different boot) |
 | `SNAPSHOT_INTEGRITY_FAILED` | `422` | Checksum or integrity validation failed |
 | `SIMULATION_RESTORE_FAILED` | `500` | Failure after the execution phase began |
+| `INTERNAL_ERROR` | `500` | Unexpected failure before the commit. The active run is unchanged and no reset is needed |
 
-**Contract changes.** `contract/finsim-v1.openapi.yaml` gains the four endpoints above, the five new error codes and their `Error.code` examples. `ApiErrorCode`, the HTTP exception mappings, OpenAPI and `ErrorCodeContractTest` must stay aligned. The participant `/finsim/v1/*` contract is unchanged. Update `docs/api-catalogue.md` if `#174` has merged (otherwise include these routes in `#174`).
+**Contract changes.** `contract/finsim-v1.openapi.yaml` gains the four endpoints above, the new error codes and their `Error.code` examples. `ApiErrorCode`, the HTTP exception mappings, OpenAPI and `ErrorCodeContractTest` must stay aligned. The participant `/finsim/v1/*` contract is unchanged. Update `docs/api-catalogue.md` if `#174` has merged (otherwise include these routes in `#174`).
 
 ### D8. External participant banks
 

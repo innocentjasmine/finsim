@@ -17,6 +17,7 @@ final class LoadDatabase extends HikariDataSource {
   record Lease(long waitNs, long holdNs) {}
 
   final LongAdder commits = new LongAdder();
+  final LongAdder commitNs = new LongAdder();
   private final ThreadLocal<List<Lease>> leases = new ThreadLocal<>();
 
   LoadDatabase() {
@@ -50,8 +51,12 @@ final class LoadDatabase extends HikariDataSource {
             new Class<?>[] {Connection.class},
             (proxy, method, args) -> {
               try {
+                long started = method.getName().equals("commit") ? System.nanoTime() : 0;
                 Object value = method.invoke(delegate, args);
-                if (method.getName().equals("commit")) commits.increment();
+                if (method.getName().equals("commit")) {
+                  commitNs.add(System.nanoTime() - started);
+                  commits.increment();
+                }
                 if (method.getName().equals("close")) {
                   sample.add(new Lease(acquired - start, System.nanoTime() - acquired));
                 }

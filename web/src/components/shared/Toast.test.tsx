@@ -6,9 +6,17 @@ import { ToastProvider, useToast } from "./Toast";
 function ToastHarness() {
   const { showToast } = useToast();
   return (
-    <button type="button" onClick={() => showToast("Transfer completed", "success")}>
-      Trigger Toast
-    </button>
+    <>
+      <button type="button" onClick={() => showToast("Transfer completed", "success")}>
+        Trigger Toast
+      </button>
+      <button
+        type="button"
+        onClick={() => showToast("Transfer failed", "error", { announced: false })}
+      >
+        Trigger alert toast
+      </button>
+    </>
   );
 }
 
@@ -47,5 +55,20 @@ describe("ToastProvider", () => {
     expect(vi.getTimerCount()).toBe(1);
     unmount();
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("shows a toast an alert announces outside the live region", () => {
+    render(
+      <ToastProvider>
+        <ToastHarness />
+      </ToastProvider>,
+    );
+
+    act(() => {
+      screen.getByRole("button", { name: "Trigger Toast" }).click();
+      screen.getByRole("button", { name: "Trigger alert toast" }).click();
+    });
+    expect(screen.getByText("Transfer completed").closest("[aria-live]")).not.toBeNull();
+    expect(screen.getByText("Transfer failed").closest("[aria-live]")).toBeNull();
   });
 });

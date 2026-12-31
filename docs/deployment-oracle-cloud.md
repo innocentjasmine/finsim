@@ -177,7 +177,7 @@ docker compose version
 > sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
 > echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 > ```
-> To avoid OOM kills or heavy swap thrashing during in-Docker builds on 1 GB RAM VMs (both Gradle builds for Java services and `next build` for `finsim-site`), build sequentially with `docker compose -f docker-compose.prod.yml build --parallel 1`, or rebuild one service at a time (`docker compose -f docker-compose.prod.yml up -d --no-deps --build <service>`). Track [#350](https://github.com/mhnuk2007/finsim/issues/350) before relying on pre-built host JARs inside `finsim-api/build/libs/`, because retained artifacts can override checked-out sources.
+> To avoid OOM kills or heavy swap thrashing during in-Docker builds on 1 GB RAM VMs (both Gradle builds for Java services and `next build` for `finsim-site`), build sequentially with `docker compose -f docker-compose.prod.yml build --parallel 1`, or rebuild one service at a time (`docker compose -f docker-compose.prod.yml up -d --no-deps --build <service>`). The Java images are always compiled from the checked-out sources. There is no mode for a pre-built JAR: the build ignores everything under `build/` on the host.
 
 > **Note on static frontend builds:** Both `site/` (`@fontsource-variable/*` via `next/font/local`) and `web/` (`@fontsource/*`) bundle fonts locally during `npm ci`, so Docker builds compile cleanly offline with zero runtime or build-time dependency on external Google Fonts servers.
 

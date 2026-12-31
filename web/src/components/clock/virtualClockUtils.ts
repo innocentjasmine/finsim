@@ -35,13 +35,13 @@ export function parsePositiveIsoDurationMs(raw: string): number | null {
   return Number.isSafeInteger(totalMs) && totalMs > 0 ? totalMs : null;
 }
 
-/** Formats an ISO-8601 UTC timestamp compactly for the header pill (`2026-01-01 00:00:00Z`). */
+/** Formats an instant compactly in UTC (`2026-01-01 00:00:00Z`), with its milliseconds if it has any. */
 export function formatVirtualTimestampCompact(iso: string): string {
   const ms = Date.parse(iso);
   if (Number.isNaN(ms)) {
     return iso;
   }
-  return new Date(ms).toISOString().replace("T", " ").replace(/\.\d{3}Z$/, "Z");
+  return new Date(ms).toISOString().replace("T", " ").replace(".000Z", "Z");
 }
 
 /** Formats elapsed virtual offset relative to `baseline` (e.g. `+1h 15m`, `+2d`). */
@@ -58,7 +58,13 @@ export function formatOffsetFromBaseline(
   if (diffMs <= 0) {
     return null;
   }
-  const totalSec = Math.floor(diffMs / 1000);
+  const elapsed = formatElapsed(diffMs);
+  return elapsed ? `+${elapsed}` : null;
+}
+
+/** Formats a duration in its two largest units (`1h 15m`, `45s`), or `null` below one second. */
+export function formatElapsed(ms: number): string | null {
+  const totalSec = Math.floor(ms / 1000);
   const days = Math.floor(totalSec / 86_400);
   const hours = Math.floor((totalSec % 86_400) / 3600);
   const mins = Math.floor((totalSec % 3600) / 60);
@@ -69,7 +75,7 @@ export function formatOffsetFromBaseline(
   if (hours > 0) parts.push(`${hours}h`);
   if (mins > 0) parts.push(`${mins}m`);
   if (secs > 0 && parts.length < 2) parts.push(`${secs}s`);
-  return parts.length > 0 ? `+${parts.slice(0, 2).join(" ")}` : null;
+  return parts.length > 0 ? parts.slice(0, 2).join(" ") : null;
 }
 
 /** Validates custom advance input before dispatching to `POST /api/v1/clock/advance`. */

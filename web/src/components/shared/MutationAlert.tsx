@@ -2,6 +2,20 @@ import { KeyRound, Lock } from "lucide-react";
 import type { ConnectionMode } from "@/api/types";
 import { cn } from "@/lib/utils";
 
+export interface MutationError {
+  message: string;
+  isAuthGuard: boolean;
+  /** The `key` of its `MutationAlert`: a second failure with the same text has to be announced again. */
+  id: number;
+}
+
+let lastErrorId = 0;
+
+export function mutationError(message: string, isAuthGuard: boolean): MutationError {
+  lastErrorId += 1;
+  return { message, isAuthGuard, id: lastErrorId };
+}
+
 interface MutationAlertProps {
   message: string | null;
   isAuthGuard?: boolean;
@@ -26,7 +40,7 @@ export function MutationAlert({
         "rounded-lg border p-2.5 text-[11px] leading-relaxed",
         isAuthGuard
           ? "border-amber-300/80 bg-amber-50 text-amber-900 dark:border-amber-500/30 dark:bg-amber-950/40 dark:text-amber-200"
-          : "border-rose-500/30 bg-rose-500/10 font-mono text-rose-700 dark:text-rose-300",
+          : "border-rose-500/30 bg-rose-500/10 font-mono text-rose-800 dark:text-rose-300",
       )}
     >
       <div className="flex items-start gap-2">

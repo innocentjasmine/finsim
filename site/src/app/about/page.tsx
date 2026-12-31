@@ -52,7 +52,7 @@ export default function AboutPage() {
                 href={`${REPO_BLOB}/LICENSE`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-[var(--accent)] hover:underline"
+                className="text-[var(--accent)] underline"
               >
                 Apache License 2.0
               </a>{" "}
@@ -61,7 +61,7 @@ export default function AboutPage() {
                 href={REPO_URL}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-[var(--accent)] hover:underline"
+                className="text-[var(--accent)] underline"
               >
                 GitHub
               </a>

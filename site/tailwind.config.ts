@@ -22,9 +22,9 @@ const config: Config = {
           border: "#1e2d28",
         },
         signal: {
-          DEFAULT: "#e04f16",
+          DEFAULT: "#b93c0c",
           dark: "#ff6b35",
-          hover: "#c6410d",
+          hover: "#a8380c",
         },
       },
     },

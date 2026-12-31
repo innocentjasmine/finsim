@@ -111,6 +111,39 @@ func TestPaymentOutcomes(t *testing.T) {
 	}
 }
 
+func TestLargestAmountsKeepEveryDecimal(t *testing.T) {
+	b := NewBank()
+	h := NewHandler(b)
+	steps := []struct {
+		dir     string
+		amount  string
+		code    int
+		replay  int
+		balance int64
+	}{
+		{"CREDIT", "10000000000000.00000001", 400, 400, 10_000_000_000}, // FinSim can send it, int64 units cannot hold it
+		{"CREDIT", "90000000000.00000001", 201, 200, 9_000_000_010_000_000_001},
+		{"CREDIT", "0.00000001", 201, 200, 9_000_000_010_000_000_002},
+		{"CREDIT", "2233720268.54775805", 201, 200, 9_223_372_036_854_775_807},
+		{"CREDIT", "0.00000001", 422, 422, 9_223_372_036_854_775_807},
+		{"DEBIT", "2233720268.54775805", 201, 200, 9_000_000_010_000_000_002},
+		{"DEBIT", "0.00000001", 201, 200, 9_000_000_010_000_000_001},
+		{"DEBIT", "90000000000.00000001", 201, 200, 10_000_000_000},
+	}
+	for i, s := range steps {
+		key, body := fmt.Sprintf("key-boundary-%d", i), legBody(fmt.Sprintf("tx-%d", i), s.dir, "ACC-2", s.amount)
+		for _, want := range []int{s.code, s.replay} {
+			code, out := do(t, h, "POST", "/finsim/v1/payments", key, body)
+			if code != want {
+				t.Fatalf("step %d: status = %d, want %d (%v)", i, code, want, out)
+			}
+			if got := balance(t, b, "ACC-2"); got != s.balance {
+				t.Fatalf("step %d: balance = %d, want %d", i, got, s.balance)
+			}
+		}
+	}
+}
+
 func TestValidation(t *testing.T) {
 	good := legBody("tx-v", "DEBIT", "ACC-1", "1.00")
 	tests := []struct {

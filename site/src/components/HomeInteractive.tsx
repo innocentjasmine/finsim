@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import example from "@/lib/payment-example.json";
 import { CopyCode } from "@/components/CopyCode";
+import { TabList, tabPanelProps } from "@/components/Tabs";
 import {
   COCKPIT_HREF,
   DEMO_HREF,
@@ -146,6 +147,13 @@ const SAMPLE_BANKS: Record<
     cmd: "finsim verify --url http://localhost:9004",
   },
 };
+
+const pillTabClassName = (selected: boolean) =>
+  `px-3 py-1.5 rounded text-sm font-medium transition-colors duration-150 whitespace-nowrap ${
+    selected
+      ? "bg-[var(--accent)] text-[var(--accent-ink)] font-semibold"
+      : "text-[var(--muted)] hover:text-[var(--ink)]"
+  }`;
 
 function CockpitCtaButton() {
   const classes =
@@ -330,106 +338,93 @@ export function HeroFlightDeck() {
 
         <div className="border-t border-[var(--border-strong)] pt-6 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-4">
-            <div
-              role="tablist"
-              aria-label="Hero simulation mode"
+            <TabList
+              id="hero-mode"
+              label="Hero simulation mode"
+              tabs={[
+                { key: "happy", label: "Happy path" },
+                { key: "unknown", label: "UNKNOWN" },
+                { key: "resolved", label: "Resolve" },
+              ]}
+              selected={mode}
+              onSelect={setMode}
               className="inline-flex flex-wrap items-center p-1 rounded-md bg-[var(--surface)] border border-[var(--border)] gap-1"
-            >
-              {(
-                [
-                  ["happy", "Happy path"],
-                  ["unknown", "UNKNOWN"],
-                  ["resolved", "Resolve"],
-                ] as const
-              ).map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  role="tab"
-                  aria-selected={mode === key}
-                  onClick={() => setMode(key)}
-                  className={`px-3 py-1.5 rounded text-sm font-medium transition-colors duration-150 whitespace-nowrap ${
-                    mode === key
-                      ? "bg-[var(--accent)] text-[var(--accent-ink)] font-semibold"
-                      : "text-[var(--muted)] hover:text-[var(--ink)]"
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+              tabClassName={pillTabClassName}
+            />
 
             <span className="font-mono text-sm text-[var(--muted)]">
               Apache 2.0 · Pre-alpha · provenance: SYNTHETIC
             </span>
           </div>
 
-          {/* Rail topology with explicit connector lines and balance transitions */}
-          <div className="grid grid-cols-1 md:grid-cols-[1fr_minmax(110px,0.55fr)_1fr_minmax(110px,0.55fr)_1fr] items-center gap-2 md:gap-0 tabular-nums">
-            <div className="px-4 py-3 rounded-md bg-[var(--surface-elevated)] border border-[var(--border)]">
-              <span className="block text-sm font-semibold">bank-a</span>
-              <span className="block mt-0.5 font-mono text-sm text-[var(--muted)]">
-                {current.balA}
-              </span>
-            </div>
-
-            <div className="flex md:flex-col items-center justify-center gap-1.5 px-2 py-1">
-              <span className="font-mono text-sm text-[var(--emerald)] whitespace-nowrap">
-                {current.legA}
-              </span>
-              <div className="hidden md:flex items-center w-full">
-                <div className="h-[2px] flex-1 bg-[var(--emerald)]" />
-                <span className="text-[var(--emerald)] leading-none text-sm" aria-hidden="true">
-                  &gt;
+          <div {...tabPanelProps("hero-mode", mode)} className="space-y-5">
+            {/* Rail topology with explicit connector lines and balance transitions */}
+            <div className="grid grid-cols-1 md:grid-cols-[1fr_minmax(110px,0.55fr)_1fr_minmax(110px,0.55fr)_1fr] items-center gap-2 md:gap-0 tabular-nums">
+              <div className="px-4 py-3 rounded-md bg-[var(--surface-elevated)] border border-[var(--border)]">
+                <span className="block text-sm font-semibold">bank-a</span>
+                <span className="block mt-0.5 font-mono text-sm text-[var(--muted)]">
+                  {current.balA}
                 </span>
               </div>
-            </div>
 
-            <div className="px-4 py-3 rounded-md bg-[var(--surface-elevated)] border border-[var(--accent)]">
-              <span className="block text-sm font-semibold">FinSim Hub</span>
-              <span
-                className="block mt-0.5 font-mono text-sm font-semibold"
-                style={{ color: current.stateVar }}
-              >
-                {current.state}
-              </span>
-            </div>
+              <div className="flex md:flex-col items-center justify-center gap-1.5 px-2 py-1">
+                <span className="font-mono text-sm text-[var(--emerald)] whitespace-nowrap">
+                  {current.legA}
+                </span>
+                <div className="hidden md:flex items-center w-full">
+                  <div className="h-[2px] flex-1 bg-[var(--emerald)]" />
+                  <span className="text-[var(--emerald)] leading-none text-sm" aria-hidden="true">
+                    &gt;
+                  </span>
+                </div>
+              </div>
 
-            <div className="flex md:flex-col items-center justify-center gap-1.5 px-2 py-1">
-              <span
-                className="font-mono text-sm whitespace-nowrap"
-                style={{ color: current.legBColor }}
-              >
-                {current.legB}
-              </span>
-              <div className="hidden md:flex items-center w-full">
-                <div
-                  className="flex-1"
-                  style={{
-                    borderTop: current.legBDashed
-                      ? `2px dashed ${current.legBColor}`
-                      : `2px solid ${current.legBColor}`,
-                  }}
-                />
+              <div className="px-4 py-3 rounded-md bg-[var(--surface-elevated)] border border-[var(--accent)]">
+                <span className="block text-sm font-semibold">FinSim Hub</span>
                 <span
-                  className="leading-none text-sm"
-                  style={{ color: current.legBColor }}
-                  aria-hidden="true"
+                  className="block mt-0.5 font-mono text-sm font-semibold"
+                  style={{ color: current.stateVar }}
                 >
-                  &gt;
+                  {current.state}
+                </span>
+              </div>
+
+              <div className="flex md:flex-col items-center justify-center gap-1.5 px-2 py-1">
+                <span
+                  className="font-mono text-sm whitespace-nowrap"
+                  style={{ color: current.legBColor }}
+                >
+                  {current.legB}
+                </span>
+                <div className="hidden md:flex items-center w-full">
+                  <div
+                    className="flex-1"
+                    style={{
+                      borderTop: current.legBDashed
+                        ? `2px dashed ${current.legBColor}`
+                        : `2px solid ${current.legBColor}`,
+                    }}
+                  />
+                  <span
+                    className="leading-none text-sm"
+                    style={{ color: current.legBColor }}
+                    aria-hidden="true"
+                  >
+                    &gt;
+                  </span>
+                </div>
+              </div>
+
+              <div className="px-4 py-3 rounded-md bg-[var(--surface-elevated)] border border-[var(--border)]">
+                <span className="block text-sm font-semibold">bank-b</span>
+                <span className="block mt-0.5 font-mono text-sm text-[var(--muted)]">
+                  {current.balB}
                 </span>
               </div>
             </div>
 
-            <div className="px-4 py-3 rounded-md bg-[var(--surface-elevated)] border border-[var(--border)]">
-              <span className="block text-sm font-semibold">bank-b</span>
-              <span className="block mt-0.5 font-mono text-sm text-[var(--muted)]">
-                {current.balB}
-              </span>
-            </div>
+            <p className="min-h-[2.75rem] text-sm text-[var(--muted)]">{current.verdict}</p>
           </div>
-
-          <p className="min-h-[2.75rem] text-sm text-[var(--muted)]">{current.verdict}</p>
         </div>
       </div>
       <span className="sr-only">{SITE_TAGLINE}</span>
@@ -484,34 +479,38 @@ export function FlightRecorderWalkthrough() {
         </div>
 
         <div className="mt-6 grid min-w-0 max-w-full grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] border-y border-[var(--border-strong)]">
-          <div
-            role="tablist"
-            aria-label="ADR 0001 steps"
+          <TabList
+            id="recorder"
+            label="ADR 0001 steps"
+            vertical
+            tabs={RECORDER_STEPS.map((step, idx) => ({
+              key: String(idx),
+              label: (
+                <>
+                  <span>{step.label}</span>
+                  <span className="font-mono text-sm">{step.tag}</span>
+                </>
+              ),
+            }))}
+            selected={String(stepIdx)}
+            onSelect={(key) => {
+              setPlaying(false);
+              setStepIdx(Number(key));
+            }}
             className="min-w-0 border-b lg:border-b-0 lg:border-r border-[var(--border)] divide-y divide-[var(--border)]"
-          >
-            {RECORDER_STEPS.map((s, idx) => (
-              <button
-                key={s.label}
-                type="button"
-                role="tab"
-                aria-selected={stepIdx === idx}
-                onClick={() => {
-                  setPlaying(false);
-                  setStepIdx(idx);
-                }}
-                className={`w-full text-left px-5 py-4 flex flex-wrap items-baseline justify-between gap-4 text-base transition-colors duration-150 ${
-                  stepIdx === idx
-                    ? "bg-[var(--surface-elevated)] text-[var(--ink)] font-bold shadow-[inset_3px_0_0_var(--accent)]"
-                    : "text-[var(--muted)] hover:bg-[var(--surface)] hover:text-[var(--ink)]"
-                }`}
-              >
-                <span>{s.label}</span>
-                <span className="font-mono text-sm">{s.tag}</span>
-              </button>
-            ))}
-          </div>
+            tabClassName={(selected) =>
+              `w-full text-left px-5 py-4 flex flex-wrap items-baseline justify-between gap-4 text-base transition-colors duration-150 ${
+                selected
+                  ? "bg-[var(--surface-elevated)] text-[var(--ink)] font-bold shadow-[inset_3px_0_0_var(--accent)]"
+                  : "text-[var(--muted)] hover:bg-[var(--surface)] hover:text-[var(--ink)]"
+              }`
+            }
+          />
 
-          <div className="min-w-0 p-4 sm:p-8 bg-[var(--surface-elevated)] flex flex-col justify-between gap-6 [overflow-wrap:anywhere]">
+          <div
+            {...tabPanelProps("recorder", String(stepIdx))}
+            className="min-w-0 p-4 sm:p-8 bg-[var(--surface-elevated)] flex flex-col justify-between gap-6 [overflow-wrap:anywhere]"
+          >
             <div>
               <h3 className="text-base font-bold text-[var(--ink)]">{current.label}</h3>
               <p className="mt-2 text-base text-[var(--muted)]">{current.desc}</p>
@@ -556,32 +555,22 @@ export function ConformanceBench() {
         </p>
 
         <div className="mt-6">
-          <div
-            role="tablist"
-            aria-label="Reference bank language"
+          <TabList
+            id="bank-language"
+            label="Reference bank language"
+            tabs={(Object.keys(SAMPLE_BANKS) as BankLang[]).map((key) => ({
+              key,
+              label: SAMPLE_BANKS[key].label,
+            }))}
+            selected={lang}
+            onSelect={setLang}
             className="inline-flex flex-wrap items-center p-1 rounded-md bg-[var(--bg)] border border-[var(--border)] gap-1"
-          >
-            {(Object.keys(SAMPLE_BANKS) as BankLang[]).map((key) => (
-              <button
-                key={key}
-                type="button"
-                role="tab"
-                aria-selected={lang === key}
-                onClick={() => setLang(key)}
-                className={`px-3 py-1.5 rounded text-sm font-medium transition-colors duration-150 ${
-                  lang === key
-                    ? "bg-[var(--accent)] text-[var(--accent-ink)] font-semibold"
-                    : "text-[var(--muted)] hover:text-[var(--ink)]"
-                }`}
-              >
-                {SAMPLE_BANKS[key].label}
-              </button>
-            ))}
-          </div>
+            tabClassName={pillTabClassName}
+          />
         </div>
 
         <div className="mt-8 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] gap-12 items-start">
-          <div>
+          <div {...tabPanelProps("bank-language", lang)}>
             <table className="w-full border-collapse text-sm">
               <tbody className="divide-y divide-[var(--border)]">
                 <tr>
@@ -658,41 +647,24 @@ export function CockpitShowcase() {
         </p>
 
         <div className="mt-6">
-          <div
-            role="tablist"
-            aria-label="Cockpit preview view"
+          <TabList
+            id="cockpit-preview"
+            label="Cockpit preview view"
+            tabs={[
+              { key: "trace", label: "Trace Waterfall" },
+              { key: "cli", label: "Quickstart CLI" },
+            ]}
+            selected={view}
+            onSelect={setView}
             className="inline-flex flex-wrap items-center p-1 rounded-md bg-[var(--surface)] border border-[var(--border)] gap-1"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={view === "trace"}
-              onClick={() => setView("trace")}
-              className={`px-3 py-1.5 rounded text-sm font-medium transition-colors duration-150 ${
-                view === "trace"
-                  ? "bg-[var(--accent)] text-[var(--accent-ink)] font-semibold"
-                  : "text-[var(--muted)] hover:text-[var(--ink)]"
-              }`}
-            >
-              Trace Waterfall
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={view === "cli"}
-              onClick={() => setView("cli")}
-              className={`px-3 py-1.5 rounded text-sm font-medium transition-colors duration-150 ${
-                view === "cli"
-                  ? "bg-[var(--accent)] text-[var(--accent-ink)] font-semibold"
-                  : "text-[var(--muted)] hover:text-[var(--ink)]"
-              }`}
-            >
-              Quickstart CLI
-            </button>
-          </div>
+            tabClassName={pillTabClassName}
+          />
         </div>
 
-        <div className="mt-6 min-w-0 max-w-full overflow-x-auto">
+        <div
+          {...tabPanelProps("cockpit-preview", view)}
+          className="mt-6 min-w-0 max-w-full overflow-x-auto"
+        >
           {view === "trace" ? (
             <table className="w-full border-collapse text-sm tabular-nums">
               <thead>

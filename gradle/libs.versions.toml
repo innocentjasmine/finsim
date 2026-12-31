@@ -7,6 +7,7 @@ picocli = "4.7.7"
 spotless = "7.2.1"
 springdoc = "3.3.1"
 jqwik = "1.10.2"
+json-schema-validator = "3.0.9"
 
 [libraries]
 spring-boot-dependencies = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "spring-boot" }
@@ -15,6 +16,7 @@ archunit-junit5 = { module = "com.tngtech.archunit:archunit-junit5", version.ref
 picocli = { module = "info.picocli:picocli", version.ref = "picocli" }
 springdoc-openapi-starter-webmvc-ui = { module = "org.springdoc:springdoc-openapi-starter-webmvc-ui", version.ref = "springdoc" }
 jqwik = { module = "net.jqwik:jqwik", version.ref = "jqwik" }
+json-schema-validator = { module = "com.networknt:json-schema-validator", version.ref = "json-schema-validator" }
 
 [plugins]
 spring-boot = { id = "org.springframework.boot", version.ref = "spring-boot" }

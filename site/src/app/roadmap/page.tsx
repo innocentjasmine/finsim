@@ -115,6 +115,30 @@ const AVAILABLE_M2 = [
     refText: "#324–#325 / #359–#360 / #363 / #365 / #419 / #421 / #440–#444 / #449 / #453–#454 / #462 / #473",
     extra: { label: "simulation-lifecycle.md", href: `${REPO_BLOB}/docs/architecture/simulation-lifecycle.md` },
   },
+  {
+    label: "Exact 48-bit Java PRNG snapshot v2 restoration, deterministic fault precedence (V17), and fault-rule contention profiling",
+    href: `${REPO_PULLS}/492`,
+    refText: "#321–#322 / #327 / #488 / #492 / #505",
+    extra: { label: "fault-load.md", href: `${REPO_BLOB}/docs/architecture/fault-load.md` },
+  },
+  {
+    label: "Demo precision, causal UTC traces, reset isolation, rejected-leg recovery, replay safety, and scoped preset fault cleanup",
+    href: `${REPO_PULLS}/530`,
+    refText: "#302 / #304 / #307–#308 / #316 / #339 / #354 / #502–#504 / #509–#511 / #529–#530 / #535",
+    extra: { label: "known-limitations.md", href: `${REPO_BLOB}/docs/known-limitations.md` },
+  },
+  {
+    label: "Responsive topology, light/dark axe-core contrast, authoritative directory guards, Checking/Connected/Unreachable Live state, and runnable Quickstart CI",
+    href: `${REPO_PULLS}/541`,
+    refText: "#309 / #312 / #351 / #366 / #369–#370 / #373 / #518 / #520–#521 / #528 / #531 / #533 / #536 / #538 / #541",
+    extra: { label: "Quickstart guide", href: "/quickstart" },
+  },
+  {
+    label: "Scoped ledger posting locks, batched registry reads, populated PostgreSQL V8/V12 upgrades, source-only Docker builds, 100-round opening-journal benchmarks, and OpenAPI/Spring/TypeScript contract alignment",
+    href: `${REPO_PULLS}/534`,
+    refText: "#323 / #350 / #361–#362 / #376–#377 / #379 / #512–#515 / #519 / #534 / #539",
+    extra: { label: "lifecycle-load.md", href: `${REPO_BLOB}/docs/architecture/lifecycle-load.md` },
+  },
 ];
 
 const INTERFACES = [
@@ -166,7 +190,7 @@ export default function RoadmapPage() {
               href={`${REPO_BLOB}/docs/roadmap.md`}
               target="_blank"
               rel="noopener noreferrer"
-              className="font-mono text-[var(--accent)] hover:underline"
+              className="font-mono text-[var(--accent)] underline"
             >
               docs/roadmap.md
             </a>
@@ -317,9 +341,18 @@ export default function RoadmapPage() {
                 href={`${REPO_ISSUES}/300`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="font-mono text-[var(--accent)] hover:underline"
+                className="font-mono text-[var(--accent)] underline"
               >
                 Milestone 2 Master Tracker #300
+              </a>{" "}
+              (<strong>22/38 — 57.9%</strong> complete). Proposed evolution into a universal financial sandbox is under public consultation in{" "}
+              <a
+                href={`${REPO_ISSUES}/450`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-mono text-[var(--accent)] underline"
+              >
+                #450
               </a>
               . Future exploration includes disputes and chargebacks, clearing and netting, ISO
               20022 adapters, and FX conversion as documented in{" "}
@@ -327,7 +360,7 @@ export default function RoadmapPage() {
                 href={`${REPO_BLOB}/docs/roadmap.md`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="font-mono text-[var(--accent)] hover:underline"
+                className="font-mono text-[var(--accent)] underline"
               >
                 docs/roadmap.md
               </a>

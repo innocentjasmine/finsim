@@ -45,7 +45,7 @@ export default function DocsHubPage() {
               href={`${REPO_BLOB}/contract/finsim-v1.openapi.yaml`}
               target="_blank"
               rel="noopener noreferrer"
-              className="font-mono text-[var(--accent)] hover:underline"
+              className="font-mono text-[var(--accent)] underline"
             >
               contract/finsim-v1.openapi.yaml
             </a>{" "}
@@ -56,7 +56,7 @@ export default function DocsHubPage() {
               href={`${REPO_BLOB}/docs/adr/0001-resolving-unknown-transfers.md`}
               target="_blank"
               rel="noopener noreferrer"
-              className="font-mono text-[var(--accent)] hover:underline"
+              className="font-mono text-[var(--accent)] underline"
             >
               docs/adr/0001-resolving-unknown-transfers.md
             </a>{" "}
@@ -67,7 +67,7 @@ export default function DocsHubPage() {
               href={`${REPO_BLOB}/docs/roadmap.md`}
               target="_blank"
               rel="noopener noreferrer"
-              className="font-mono text-[var(--accent)] hover:underline"
+              className="font-mono text-[var(--accent)] underline"
             >
               docs/roadmap.md
             </a>{" "}

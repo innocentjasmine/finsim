@@ -36,7 +36,7 @@ export default function ContributingPage() {
                   href={`${REPO_BLOB}/CONTRIBUTING.md`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="font-mono text-[var(--accent)] hover:underline"
+                  className="font-mono text-[var(--accent)] underline"
                 >
                   CONTRIBUTING.md
                 </a>{" "}
@@ -47,7 +47,7 @@ export default function ContributingPage() {
                   href={`${REPO_BLOB}/CODE_OF_CONDUCT.md`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="font-mono text-[var(--accent)] hover:underline"
+                  className="font-mono text-[var(--accent)] underline"
                 >
                   CODE_OF_CONDUCT.md
                 </a>{" "}
@@ -58,7 +58,7 @@ export default function ContributingPage() {
                   href={`${REPO_BLOB}/GOVERNANCE.md`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="font-mono text-[var(--accent)] hover:underline"
+                  className="font-mono text-[var(--accent)] underline"
                 >
                   GOVERNANCE.md
                 </a>{" "}
@@ -93,7 +93,7 @@ git commit -s -m "feat(site): add docs guide"
                 href={`${REPO_ISSUES}?q=is%3Aissue+is%3Aopen+label%3Agood-first-issue`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="font-mono text-[var(--accent)] hover:underline"
+                className="font-mono text-[var(--accent)] underline"
               >
                 good first issue
               </a>{" "}
@@ -102,7 +102,7 @@ git commit -s -m "feat(site): add docs guide"
                 href={`${REPO_ISSUES}?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="font-mono text-[var(--accent)] hover:underline"
+                className="font-mono text-[var(--accent)] underline"
               >
                 help wanted
               </a>{" "}

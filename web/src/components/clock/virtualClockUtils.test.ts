@@ -24,6 +24,7 @@ describe("virtualClockUtils", () => {
     expect(formatVirtualTimestampCompact("2026-01-02T03:04:05Z")).toBe(
       "2026-01-02 03:04:05Z",
     );
+    expect(formatVirtualTimestampCompact("2026-01-02T03:04:05.250Z")).toBe("2026-01-02 03:04:05.250Z");
     expect(
       formatOffsetFromBaseline("2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z"),
     ).toBeNull();

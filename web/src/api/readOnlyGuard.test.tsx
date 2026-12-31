@@ -77,7 +77,7 @@ describe("readOnlyGuard & Read-Only UX (#214)", () => {
       <LiveApiControl
         apiBaseUrl="https://finsim.mhnuk2007.tech"
         operatorToken="secret-admin-token"
-        isHealthy={true}
+        health="success"
         guardState={{
           locked: true,
           tokenRejected: true,

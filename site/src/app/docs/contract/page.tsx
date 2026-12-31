@@ -105,7 +105,7 @@ export default function ContractDocsPage() {
             href={`${REPO_BLOB}/contract/finsim-v1.openapi.yaml`}
             target="_blank"
             rel="noopener noreferrer"
-            className="font-mono text-[var(--accent)] hover:underline"
+            className="font-mono text-[var(--accent)] underline"
           >
             contract/finsim-v1.openapi.yaml
           </a>

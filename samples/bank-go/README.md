@@ -58,7 +58,8 @@ go test -race ./...   # optional: also checks the concurrency tests for data rac
 ## Behavior notes
 
 - **Exact money.** Amounts are parsed from decimal strings into `int64` counts of 1e-8 units (the contract allows up
-  to 8 decimal places). No floating point is used anywhere.
+  to 8 decimal places). No floating point is used anywhere. An amount above 90 billion returns
+  `400 INVALID_REQUEST`, and a credit that would take the balance past the `int64` range returns `422 AM02`.
 - **Concurrency.** Balances, leg records and the idempotency store share one `sync.RWMutex`; a payment is checked
   and applied inside a single critical section, so concurrent requests cannot double-apply or overdraw.
 - **Idempotency.** `Idempotency-Key` (8 to 128 characters) is required (`400 MISSING_IDEMPOTENCY_KEY`). First use returns

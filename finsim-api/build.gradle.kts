@@ -27,15 +27,20 @@ dependencies {
     testImplementation("org.springframework.modulith:spring-modulith-starter-test")
     testImplementation(libs.archunit.junit5)
     testImplementation(libs.jqwik)
+    testImplementation(libs.json.schema.validator)
 }
 
 // Invoked only by scripts/payment-load.sh with its own disposable PostgreSQL cluster.
-tasks.register<JavaExec>("paymentLoad") {
+fun registerLoadTask(taskName: String, entryPoint: String) = tasks.register<JavaExec>(taskName) {
     classpath = sourceSets["test"].runtimeClasspath
-    mainClass.set("io.github.mhnuk2007.finsim.load.PaymentLoad")
+    mainClass.set("io.github.mhnuk2007.finsim.load.$entryPoint")
     // Isolate Spring, Flyway and participant configuration from the caller.
     setEnvironment(environment.filterKeys { it.startsWith("LOAD_") || it == "PATH" })
     minHeapSize = "512m"
     maxHeapSize = "512m"
     jvmArgs("-XX:TieredStopAtLevel=1", "-XX:ActiveProcessorCount=4", "-XX:+UseG1GC")
 }
+
+registerLoadTask("paymentLoad", "PaymentLoad")
+registerLoadTask("faultLoad", "FaultLoad")
+registerLoadTask("lifecycleLoad", "LifecycleLoad")

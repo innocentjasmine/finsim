@@ -133,6 +133,25 @@ class FaultApiTests {
   }
 
   @Test
+  @DisplayName("Issue #381: the largest seeds the Cockpit accepts come back exactly as sent")
+  void seedsAtTheSafeIntegerBoundariesSurviveARoundTrip() throws Exception {
+    long[] seeds = {9007199254740991L, -9007199254740991L};
+    for (long seed : seeds) {
+      HttpResponse<String> created =
+          postFault(
+              """
+              {"target": "bank-b", "type": "TIMEOUT", "probability": 0.5, "seed": %d}
+              """
+                  .formatted(seed));
+      assertThat(created.statusCode()).isEqualTo(201);
+      assertThat(((Number) JsonPath.read(created.body(), "$.seed")).longValue()).isEqualTo(seed);
+    }
+
+    List<Number> listed = JsonPath.read(getFaults().body(), "$[*].seed");
+    assertThat(listed).extracting(Number::longValue).containsExactly(seeds[0], seeds[1]);
+  }
+
+  @Test
   @DisplayName("Create TIMEOUT rule with cap on times returns 201 Created")
   void createTimeoutRuleWithTimes() throws Exception {
     String payload =

@@ -4,6 +4,11 @@ import type { ErrorBody, Outcome, PaymentLegRequest, PaymentLegResult, Direction
 type StoredResponse = { fingerprint: string; outcome: Outcome };
 type LegRecord = { request: PaymentLegRequest; result: PaymentLegResult };
 
+// FinSim keeps 14 whole digits and 8 decimals (NUMERIC(22, 8)). The sum of two such amounts has up to 23 digits,
+// and decimal.js rounds a result to 20 unless it is told otherwise.
+const Money = Decimal.clone({ precision: 23 });
+const LIMIT = new Money("100000000000000");
+
 const error = (code: string, message: string): ErrorBody => ({ code, message });
 
 function stable(value: unknown): unknown {
@@ -20,9 +25,9 @@ function fingerprint(request: PaymentLegRequest): string {
 
 export class Bank {
   private balances = new Map<string, Decimal>([
-    ["ACC-1", new Decimal("1000.00")],
-    ["ACC-2", new Decimal("250.00")],
-    ["ACC-CLOSED", new Decimal("0.00")],
+    ["ACC-1", new Money("1000.00")],
+    ["ACC-2", new Money("250.00")],
+    ["ACC-CLOSED", new Money("0.00")],
   ]);
   private readonly closedAccounts = new Set(["ACC-CLOSED"]);
   private readonly idempotency = new Map<string, StoredResponse>();
@@ -61,7 +66,7 @@ export class Bank {
   }
 
   private process(request: PaymentLegRequest): Outcome {
-    const amount = new Decimal(request.money.amount);
+    const amount = new Money(request.money.amount);
     const key = this.legKey(request.transactionId, request.direction);
     if (this.legs.has(key)) return this.reject(request, "DUPL", "A leg with this transactionId and direction already exists.", false);
     if (request.money.currency !== "USD") return this.reject(request, "AM03", "Currency not supported by this institution.", true);
@@ -74,13 +79,15 @@ export class Bank {
       const original = this.legs.get(this.legKey(request.reversalOf, "DEBIT"));
       const matches = original?.result.status === "COMPLETED"
         && original.request.accountReference === request.accountReference
-        && new Decimal(original.request.money.amount).equals(amount);
+        && new Money(original.request.money.amount).equals(amount);
       if (!matches) return this.reject(request, "MS03", "reversalOf does not match a completed debit.", true);
       if (this.reversedDebits.has(request.reversalOf)) return this.reject(request, "DUPL", "That debit has already been reversed.", true);
     }
 
     if (request.direction === "DEBIT" && balance.lt(amount)) return this.reject(request, "AM04", "Insufficient funds.", true);
-    this.balances.set(request.accountReference, request.direction === "DEBIT" ? balance.minus(amount) : balance.plus(amount));
+    const updated = request.direction === "DEBIT" ? balance.minus(amount) : balance.plus(amount);
+    if (updated.gte(LIMIT)) return this.reject(request, "AM02", "Credit would overflow the balance.", true);
+    this.balances.set(request.accountReference, updated);
     if (request.reversalOf) this.reversedDebits.add(request.reversalOf);
     const result: PaymentLegResult = {
       transactionId: request.transactionId,
@@ -121,6 +128,7 @@ export class Bank {
     const money = body.money as Record<string, unknown>;
     if (Object.keys(money).some((key) => key !== "amount" && key !== "currency")) return "money contains unknown fields.";
     if (typeof money.amount !== "string" || !/^\d+(\.\d{1,8})?$/.test(money.amount)) return "money.amount must be a decimal string.";
+    if (new Money(money.amount).gte(LIMIT)) return "money.amount is too large.";
     if (typeof money.currency !== "string" || !/^[A-Z]{3}$/.test(money.currency)) return "money.currency must be three uppercase letters.";
     if (body.reversalOf !== undefined && typeof body.reversalOf !== "string") return "reversalOf must be a string.";
     if (body.provenance !== "SYNTHETIC") return "provenance must be SYNTHETIC.";
